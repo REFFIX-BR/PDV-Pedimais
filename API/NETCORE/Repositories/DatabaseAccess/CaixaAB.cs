@@ -129,21 +129,22 @@ public class CaixaAB(Connection connection)
         DateTimeOffset? closedAt,
         string operatorName)
     {
+        var drawerStillOpen = closedAt is null;
         await using var db = await connection.OpenConnectionAsync();
         await using var command = new SqlCommand(
-            """
+            $"""
             SELECT SaleNumber, PaymentType, TotalAmount, RefundedAmount, OperatorName, SaleDate
             FROM Vendas
             WHERE CompanyId = @CompanyId
               AND SaleDate >= @OpenedAt
-              AND (@ClosedAt IS NULL OR SaleDate <= @ClosedAt)
+              {(drawerStillOpen ? "" : "AND SaleDate <= @ClosedAt")}
               AND OperatorName = @OperatorName
             ORDER BY SaleDate DESC;
             """,
             db);
         command.Parameters.AddWithValue("@CompanyId", companyId);
         command.Parameters.AddWithValue("@OpenedAt", openedAt);
-        command.Parameters.AddWithValue("@ClosedAt", (object?)closedAt ?? DBNull.Value);
+        if (!drawerStillOpen) command.Parameters.AddWithValue("@ClosedAt", closedAt!.Value);
         command.Parameters.AddWithValue("@OperatorName", operatorName);
         await using var reader = await command.ExecuteReaderAsync();
         var rows = new List<CaixaVendaAD>();
@@ -169,9 +170,10 @@ public class CaixaAB(Connection connection)
         DateTimeOffset? closedAt,
         string operatorName)
     {
+        var drawerStillOpen = closedAt is null;
         await using var db = await connection.OpenConnectionAsync();
         await using var command = new SqlCommand(
-            """
+            $"""
             SELECT i.Quantity - COALESCE(i.ReturnedQuantity, 0) AS Quantity, i.Quantity AS SoldQuantity, i.ItemTotal, p.ProductUnitPrice
             FROM Vendas v
             INNER JOIN VendaItens i ON i.VendaId = v.Id
@@ -179,12 +181,12 @@ public class CaixaAB(Connection connection)
             WHERE v.CompanyId = @CompanyId
               AND v.OperatorName = @OperatorName
               AND v.SaleDate >= @OpenedAt
-              AND (@ClosedAt IS NULL OR v.SaleDate <= @ClosedAt);
+              {(drawerStillOpen ? "" : "AND v.SaleDate <= @ClosedAt")};
             """,
             db);
         command.Parameters.AddWithValue("@CompanyId", companyId);
         command.Parameters.AddWithValue("@OpenedAt", openedAt);
-        command.Parameters.AddWithValue("@ClosedAt", (object?)closedAt ?? DBNull.Value);
+        if (!drawerStillOpen) command.Parameters.AddWithValue("@ClosedAt", closedAt!.Value);
         command.Parameters.AddWithValue("@OperatorName", operatorName);
         await using var reader = await command.ExecuteReaderAsync();
         var rows = new List<CaixaItemLucroAD>();
