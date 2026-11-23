@@ -13,6 +13,8 @@ import { productService, type ProductDto } from "@/services/api/productService";
 import { returnService, type ReturnDto } from "@/services/api/returnService";
 import { salesHistoryService, type SaleHistoryDto } from "@/services/api/salesHistoryService";
 import { hasFilledValue, readFormDraft, usePersistFormDraft } from "@/utils/formDraft";
+import { formatBrazilDateTime } from "@/utils/brazilTime";
+import { formatPaymentLabel, paymentBase } from "@/utils/paymentLabel";
 
 type SaleLine = {
   code: string;
@@ -59,7 +61,7 @@ function parseMoney(value: string) {
 }
 
 function paymentLabel(value: string) {
-  return PAYMENT_OPTIONS.find((item) => item.value === value)?.label ?? value;
+  return formatPaymentLabel(value);
 }
 
 function fold(value: string) {
@@ -229,7 +231,8 @@ export default function ReturnsPage() {
   const chooseSale = (sale: OpenSale) => {
     setSelectedNumber(sale.saleNumber);
     setSaleSearch(`${sale.saleNumber} · ${sale.customerName}`);
-    setDifferencePayment(sale.paymentType === "pix" || sale.paymentType === "debito" || sale.paymentType === "credito" ? sale.paymentType : "dinheiro");
+    const salePayment = paymentBase(sale.paymentType);
+    setDifferencePayment(salePayment === "pix" || salePayment === "debito" || salePayment === "credito" ? salePayment : "dinheiro");
     const next: Record<string, string> = {};
     for (const line of sale.lines) {
       const remaining = Math.max(0, line.quantity - line.returned);
@@ -340,7 +343,7 @@ export default function ReturnsPage() {
                 const value = charge > 0 ? `Recebeu R$ ${money(charge)}` : refund > 0 ? `Devolveu R$ ${money(refund)}` : "Sem diferença";
                 return (
                   <tr key={item.id} className="border-t border-border-primary">
-                    <td className="px-3 py-3 text-text-secondary">{item.createdAt}</td>
+                    <td className="px-3 py-3 text-text-secondary">{formatBrazilDateTime(item.createdAt, true)}</td>
                     <td className="px-3 py-3 font-semibold text-text-primary">{item.saleNumber}</td>
                     <td className="px-3 py-3">{item.kind === "troca" ? "Troca" : "Devolução"}</td>
                     <td className="px-3 py-3">
@@ -392,7 +395,7 @@ export default function ReturnsPage() {
                   >
                     <span className="font-semibold text-text-primary">Venda {sale.saleNumber}</span>
                     <span className="mt-0.5 block text-xs text-text-secondary">
-                      {sale.customerName} · {paymentLabel(sale.paymentType)} · R$ {money(sale.total)} · {sale.saleDate}
+                      {sale.customerName} · {paymentLabel(sale.paymentType)} · R$ {money(sale.total)} · {formatBrazilDateTime(sale.saleDate, true)}
                     </span>
                   </button>
                 ))}

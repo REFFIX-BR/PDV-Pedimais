@@ -38,7 +38,7 @@ export const TOUR_STEPS_BY_PAGE: Partial<Record<TourPageKey, TourStep[]>> = {
     [
       "home-atalhos",
       "Atalhos",
-      "Cada cartão abre uma tela. Iniciar Vendas só entra se o seu caixa estiver aberto.",
+      "Cada cartão abre uma tela. Iniciar Vendas pede o valor do caixa e abre a frente de caixa.",
       `[data-tour="home-atalhos"]`,
     ],
   ]),

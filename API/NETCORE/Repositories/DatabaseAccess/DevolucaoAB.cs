@@ -46,7 +46,7 @@ public class DevolucaoAB(Connection connection)
                     ChargeAmount = ReadString(reader, "ChargeAmount"),
                     PaymentType = ReadString(reader, "PaymentType"),
                     OperatorName = ReadString(reader, "OperatorName"),
-                    CreatedAt = reader.GetDateTimeOffset(reader.GetOrdinal("CreatedAt")).LocalDateTime.ToString("dd/MM/yyyy HH:mm:ss")
+                    CreatedAt = reader.GetDateTimeOffset(reader.GetOrdinal("CreatedAt")).ToString("o")
                 };
                 map[id] = row;
                 order.Add(id);
@@ -300,7 +300,7 @@ public class DevolucaoAB(Connection connection)
                 ChargeAmount = FormatMoney(chargeAmount),
                 PaymentType = cashPayment,
                 OperatorName = operatorName,
-                CreatedAt = now.LocalDateTime.ToString("dd/MM/yyyy HH:mm:ss"),
+                CreatedAt = now.ToString("o"),
                 Status = status,
                 Items = returnedLines.Concat(replacementLines).Select(line => new DevolucaoItemAD
                 {
@@ -453,6 +453,11 @@ public class DevolucaoAB(Connection connection)
             cost = ReadString(reader, "ProductUnitPrice");
         }
 
+        if (delta < 0 && current <= 0)
+        {
+            return;
+        }
+
         if (delta < 0)
         {
             EnsureMeasure(new ProductRow(productCode, name, unit, "0,00"), decimal.Abs(delta));
@@ -463,11 +468,6 @@ public class DevolucaoAB(Connection connection)
         }
 
         var next = decimal.Round(current + delta, 3, MidpointRounding.AwayFromZero);
-        if (next < -0.0005m)
-        {
-            throw new InvalidOperationException($"Estoque insuficiente para {name}. Disponível: {FormatQuantity(current)}.");
-        }
-
         if (next < 0) next = 0;
         await using var update = new SqlCommand(
             """

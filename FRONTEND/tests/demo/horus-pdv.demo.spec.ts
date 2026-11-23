@@ -272,7 +272,7 @@ async function completeSale(page: Page, request: APIRequestContext) {
   await page.getByRole("button", { name: /pagamento/i }).click();
   await expect(page.getByRole("heading", { name: "Pagamento", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Confirmar", exact: true }).click();
-  await expect(page.getByText(/cupom nao fiscal/i)).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByText(/^comprovante$/i)).toBeVisible({ timeout: 20_000 });
   await pause(page, 1_200);
   await page.getByRole("button", { name: "Fechar", exact: true }).click();
   await closeCurrentCashIfNeeded(request);

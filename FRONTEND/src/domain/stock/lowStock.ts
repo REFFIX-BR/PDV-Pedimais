@@ -15,7 +15,7 @@ export function parseStockQuantity(value: string) {
 }
 
 export function isLowStock(quantity: number) {
-  return quantity <= LOW_STOCK_LIMIT;
+  return quantity > 0 && quantity <= LOW_STOCK_LIMIT;
 }
 
 export function formatStockQuantity(quantity: number, unit: string) {

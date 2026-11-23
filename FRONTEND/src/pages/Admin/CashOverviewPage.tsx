@@ -9,17 +9,10 @@ import PageHeader from "@/components/Admin/PageHeader";
 import { Toast } from "@/hooks/Dialog";
 import PageLayout from "@/layout/PageLayout";
 import { cashRegisterService, type CashOverviewDto } from "@/services/api/cashRegisterService";
+import { formatBrazilDateTime } from "@/utils/brazilTime";
 
 function formatDateTime(value?: string | null) {
-  if (!value) return "-";
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-  return date.toLocaleString("pt-BR", {
-    day: "2-digit",
-    month: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
+  return formatBrazilDateTime(value);
 }
 
 function formatElapsed(minutes: number) {

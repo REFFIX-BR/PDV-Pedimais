@@ -16,15 +16,10 @@ import PageLayout from "@/layout/PageLayout";
 import { companyService, type CompanyDto } from "@/services/api/companyService";
 import { salesHistoryService, type SaleHistoryDto } from "@/services/api/salesHistoryService";
 import { getStoredAuthUser } from "@/utils/authStorage";
+import { splitBrazilDateTime } from "@/utils/brazilTime";
+import { formatPaymentLabel } from "@/utils/paymentLabel";
 
 type SaleHistoryRow = SaleHistoryDto;
-
-const PAYMENT_LABEL: Record<string, string> = {
-  dinheiro: "Dinheiro",
-  pix: "PIX",
-  debito: "Cartão Débito",
-  credito: "Cartão Crédito",
-};
 
 function toCompanyReceipt(company: CompanyDto | null): SaleReceipt["company"] {
   if (!company) return null;
@@ -43,8 +38,7 @@ function toCompanyReceipt(company: CompanyDto | null): SaleReceipt["company"] {
 }
 
 function splitSaleDate(value: string) {
-  const [date = value, time = ""] = value.split(" ");
-  return { date, time };
+  return splitBrazilDateTime(value);
 }
 
 export default function SalesHistoryPage() {
@@ -119,7 +113,7 @@ export default function SalesHistoryPage() {
       company: toCompanyReceipt(company),
       customerCpf: first.customerCpf || "-",
       paymentType,
-      paymentLabel: PAYMENT_LABEL[paymentType] || paymentType || "-",
+      paymentLabel: formatPaymentLabel(paymentType, receiptTotal),
       operatorName: first.operatorName || storedUser?.name || "Operador",
       subtotal: receiptTotal,
       cashGiven: paymentType === "dinheiro" ? receiptTotal : 0,

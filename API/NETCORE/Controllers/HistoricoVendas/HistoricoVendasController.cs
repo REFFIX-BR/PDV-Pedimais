@@ -85,7 +85,7 @@ public class HistoricoVendasController(HistoricoVendasAB historicoVendasAB, Horu
             Data = new
             {
                 saleNumber,
-                printedAt = DateTime.Now.ToString("dd/MM/yyyy HH:mm:ss"),
+                printedAt = DateTimeOffset.UtcNow.ToString("o"),
                 items = saleRows.Count,
                 rows = saleRows
             }

@@ -5,7 +5,8 @@
  */
 
 import { Image as ImageIcon, Printer, Search, Trash2, X } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import OpenCashForSaleDialog from "@/components/Admin/OpenCashForSaleDialog";
 import AppVersionLabel from "@/components/Desktop/AppVersionLabel";
 import LowStockBanner from "@/components/Stock/LowStockBanner";
 import LowStockBell from "@/components/Stock/LowStockBell";
@@ -26,6 +27,7 @@ import { OUTBOX_SENT_EVENT } from "@/services/offline/outbox";
 import { couponService, type CouponKind } from "@/services/api/couponService";
 import { salesHistoryService } from "@/services/api/salesHistoryService";
 import { readFormDraft, usePersistFormDraft } from "@/utils/formDraft";
+import { creditPaymentCode, formatPaymentLabel, installmentPhrase } from "@/utils/paymentLabel";
 import { getPrintPreviewEnabled } from "@/utils/pdvPreferences";
 
 type SalesStartPageProps = {
@@ -40,6 +42,8 @@ type Product = {
   id: string;
   name: string;
   code: string;
+  barcode: string;
+  search: string;
   unit: MeasureUnit;
   stock: number;
   salePrice: number;
@@ -47,6 +51,23 @@ type Product = {
 };
 
 const ML_PER_LIQUID_UNIT = 1000;
+const SCAN_GAP_MS = 100;
+const MIN_SCAN_LENGTH = 3;
+const DROPDOWN_LIMIT = 4;
+const PICKER_LIMIT = 40;
+
+function searchProducts(products: Product[], term: string) {
+  const normalized = term.trim().toLowerCase();
+  if (!normalized) return { items: [] as Product[], total: 0 };
+  const items: Product[] = [];
+  let total = 0;
+  for (const item of products) {
+    if (!item.search.includes(normalized)) continue;
+    total += 1;
+    if (items.length < PICKER_LIMIT) items.push(item);
+  }
+  return { items, total };
+}
 
 type CartItem = {
   id: string;
@@ -171,6 +192,40 @@ function quantityFieldLabel(unit: MeasureUnit) {
   return "Quantidade";
 }
 
+function unitLabel(unit: MeasureUnit) {
+  if (unit === "kg") return "quilo";
+  if (unit === "l") return "litro";
+  return "unidade";
+}
+
+function barcodeFromDescription(description?: string) {
+  return (description || "").match(/\d{8,}/)?.[0] ?? "";
+}
+
+function scanDigits(value: string) {
+  return value.replace(/\D/g, "").replace(/^0+/, "");
+}
+
+function findScannedProduct(products: Product[], raw: string) {
+  const key = raw.trim().replace(/^\*+|\*+$/g, "").replace(/\s+/g, "").toLowerCase();
+  if (key.length < 3) return null;
+  const exact = products.filter(
+    (item) => item.code.toLowerCase() === key || (item.barcode !== "" && item.barcode.toLowerCase() === key),
+  );
+  if (exact.length === 1) return exact[0];
+  if (exact.length > 1) return "ambiguous" as const;
+  const numeric = scanDigits(key);
+  if (numeric.length < 3) return null;
+  const loose = products.filter((item) => {
+    const code = scanDigits(item.code);
+    const barcode = scanDigits(item.barcode);
+    return code === numeric || (barcode !== "" && barcode === numeric);
+  });
+  if (loose.length === 1) return loose[0];
+  if (loose.length > 1) return "ambiguous" as const;
+  return null;
+}
+
 function measureHint(unit: MeasureUnit, value: number) {
   if (value > 0) return equivalenceLabel(value, unit);
   if (unit === "kg") return "500 = 500 g · 1000 = 1 kg";
@@ -192,10 +247,6 @@ function sanitizeMeasureInput(value: string, unit: MeasureUnit) {
   return value.replace(/\D/g, "").slice(0, unit === "kg" ? 7 : 4);
 }
 
-function getPaymentLabel(paymentType: PaymentType) {
-  return PAYMENT_OPTIONS.find((option) => option.value === paymentType)?.label ?? paymentType;
-}
-
 function formatCashElapsed(minutes?: number) {
   if (!minutes || minutes < 1) return "menos de 1 min";
   const hours = Math.floor(minutes / 60);
@@ -210,8 +261,19 @@ export default function SalesStartPage({
   const { formatMoneyBr, maskMoneyBr, parseMoneyBr } = useInputMasks();
   const statusDialog = useStatusDialog();
   const productInputRef = useRef<HTMLInputElement | null>(null);
+  const productModalInputRef = useRef<HTMLInputElement | null>(null);
+  const productListRef = useRef<HTMLUListElement | null>(null);
   const qtyInputRef = useRef<HTMLInputElement | null>(null);
-  const openProductListRef = useRef(false);
+  const productPickerWasOpen = useRef(false);
+  const scanRef = useRef({
+    buffer: "",
+    startedAt: 0,
+    lastAt: 0,
+    armed: false,
+    searchBefore: "",
+    quantityBefore: "",
+  });
+  const placeScannedProductRef = useRef<(code: string) => void>(() => undefined);
 
   const [savedSale] = useState(() =>
     readFormDraft<{
@@ -232,6 +294,8 @@ export default function SalesStartPage({
   const [products, setProducts] = useState<Product[]>([]);
   const [company, setCompany] = useState<CompanyDto | null>(null);
   const [cashStatus, setCashStatus] = useState<CashRegisterStatusDto | null>(null);
+  const [askCash, setAskCash] = useState(false);
+  const dismissedCashPrompt = useRef(false);
   const [selectedProductId, setSelectedProductId] = useState(() => savedSale?.selectedProductId ?? "");
   const [showProductOptions, setShowProductOptions] = useState(false);
   const [highlightedProductIndex, setHighlightedProductIndex] = useState(0);
@@ -251,6 +315,7 @@ export default function SalesStartPage({
   });
   const [cpfNota, setCpfNota] = useState(() => savedSale?.cpfNota ?? "");
   const [cashGiven, setCashGiven] = useState(() => savedSale?.cashGiven ?? "");
+  const [creditInstallments, setCreditInstallments] = useState(1);
   const [couponOpen, setCouponOpen] = useState(false);
   const [couponInput, setCouponInput] = useState("");
   const [couponChecking, setCouponChecking] = useState(false);
@@ -294,15 +359,36 @@ export default function SalesStartPage({
     return Math.round(parsed) / 1000;
   }, [quantityInput, selectedProduct]);
 
-  const filteredProducts = useMemo(() => {
-    const normalized = productSearch.trim().toLowerCase();
-    if (!normalized) return products;
-    return products.filter(
-      (item) =>
-        item.name.toLowerCase().includes(normalized) ||
-        item.code.toLowerCase().includes(normalized),
-    );
-  }, [products, productSearch]);
+  const [searchTerm, setSearchTerm] = useState(productSearch);
+  useEffect(() => {
+    const handle = window.setTimeout(() => setSearchTerm(productSearch), 120);
+    return () => window.clearTimeout(handle);
+  }, [productSearch]);
+
+  const productMatches = useMemo(
+    () => searchProducts(products, searchTerm),
+    [products, searchTerm],
+  );
+  const filteredProducts = productMatches.items;
+
+  const lowStockPreview = useMemo(() => {
+    const items: Array<{ id: string; name: string; code: string; unit: string; quantity: number }> = [];
+    let total = 0;
+    for (const item of products) {
+      if (!isLowStock(item.stock)) continue;
+      total += 1;
+      if (items.length < 3) {
+        items.push({
+          id: item.id,
+          name: item.name,
+          code: item.code,
+          unit: item.unit,
+          quantity: item.stock,
+        });
+      }
+    }
+    return { items, total };
+  }, [products]);
 
   const subtotal = useMemo(
     () => cart.reduce((sum, item) => sum + lineAmount(item), 0),
@@ -327,6 +413,8 @@ export default function SalesStartPage({
 
   const activeProductName =
     cart.length > 0 ? cart[cart.length - 1].name : selectedProduct?.name ?? "";
+  const activeProductCode =
+    cart.length > 0 ? cart[cart.length - 1].code : selectedProduct?.code ?? "";
 
   const previewProduct = useMemo(() => {
     if (selectedProduct) return selectedProduct;
@@ -338,15 +426,20 @@ export default function SalesStartPage({
   const loadProducts = useCallback(async () => {
     const items = await productService.list();
     setProducts(
-      items.map((item) => ({
-        id: item.id,
-        name: item.productName,
-        code: item.productCode,
-        unit: normalizeUnit(item.productUnit || item.productDescription),
-        stock: parseQuantity(item.productQnt || "0"),
-        salePrice: parseMoneyBr(item.productSalePrice || "0"),
-        imageUrl: item.productImageUrl,
-      })),
+      items.map((item) => {
+        const barcode = barcodeFromDescription(item.productDescription);
+        return {
+          id: item.id,
+          name: item.productName,
+          code: item.productCode,
+          barcode,
+          search: `${item.productName} ${item.productCode} ${barcode}`.toLowerCase(),
+          unit: normalizeUnit(item.productUnit || item.productDescription),
+          stock: parseQuantity(item.productQnt || "0"),
+          salePrice: parseMoneyBr(item.productSalePrice || "0"),
+          imageUrl: item.productImageUrl,
+        };
+      }),
     );
   }, [parseMoneyBr]);
 
@@ -370,6 +463,11 @@ export default function SalesStartPage({
       Toast.error("Não foi possível validar a abertura de caixa.");
     });
   }, [loadCashStatus]);
+
+  useEffect(() => {
+    if (!cashStatus || cashStatus.canSell || dismissedCashPrompt.current) return;
+    setAskCash(true);
+  }, [cashStatus]);
 
   useEffect(() => {
     const refresh = () => {
@@ -438,13 +536,109 @@ export default function SalesStartPage({
     });
   }, [filteredProducts]);
 
+  const productPickerOpen = showProductOptions && productSearch.trim().length > 0;
+
+  useEffect(() => {
+    const term = productSearch.trim();
+    if (!term || term === selectedProduct?.code) return;
+    if (productMatches.total > DROPDOWN_LIMIT) {
+      setShowProductOptions(true);
+    }
+  }, [productMatches.total, productSearch, selectedProduct?.code]);
+
+  useEffect(() => {
+    if (productPickerOpen && !productPickerWasOpen.current) {
+      const input = productModalInputRef.current;
+      input?.focus();
+      const cursor = input?.value.length ?? 0;
+      input?.setSelectionRange(cursor, cursor);
+    }
+    productPickerWasOpen.current = productPickerOpen;
+  }, [productPickerOpen]);
+
+  useEffect(() => {
+    if (!productPickerOpen || highlightedProductIndex < 0) return;
+    const list = productListRef.current;
+    const option = list?.querySelector<HTMLElement>(`#pdv-product-option-${highlightedProductIndex}`);
+    if (!list || !option) return;
+    const top = option.offsetTop;
+    const bottom = top + option.offsetHeight;
+    if (top < list.scrollTop) list.scrollTop = top;
+    else if (bottom > list.scrollTop + list.clientHeight) list.scrollTop = bottom - list.clientHeight;
+  }, [highlightedProductIndex, productPickerOpen]);
+
   const selectProductOption = (product: Product) => {
     setSelectedProductId(product.id);
-    setProductSearch(product.name);
+    setProductSearch(product.code);
     setShowProductOptions(false);
     setHighlightedProductIndex(0);
     setQuantityInput(product.unit === "kg" ? "" : "1");
     qtyInputRef.current?.focus();
+  };
+
+  const updateProductSearch = (value: string, keepPicker = false) => {
+    setProductSearch(value);
+    setSelectedProductId("");
+    setShowProductOptions(keepPicker && value.trim().length > 0);
+    setHighlightedProductIndex(0);
+  };
+
+  const closeProductPicker = () => {
+    setShowProductOptions(false);
+    productInputRef.current?.focus();
+  };
+
+  const confirmProductSearch = () => {
+    const term = productSearch.trim();
+    if (!term) return;
+    const scanned = findScannedProduct(products, term);
+    if (scanned === "ambiguous") {
+      Toast.error("Mais de um produto usa esse código.");
+      return;
+    }
+    if (scanned) {
+      placeScannedProduct(term);
+      return;
+    }
+    const liveMatches = searchProducts(products, term);
+    if (liveMatches.total === 0) {
+      Toast.error("Nenhum produto encontrado.");
+      return;
+    }
+    if (liveMatches.total === 1) {
+      selectProductOption(liveMatches.items[0]);
+      return;
+    }
+    setShowProductOptions(true);
+    setHighlightedProductIndex(0);
+  };
+
+  const handleProductSearchKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      event.stopPropagation();
+      if (showProductOptions) {
+        const product = filteredProducts[highlightedProductIndex];
+        if (product) selectProductOption(product);
+        return;
+      }
+      confirmProductSearch();
+      return;
+    }
+
+    if ((event.key === "ArrowDown" || event.key === "ArrowUp") && productSearch.trim().length > 0 && filteredProducts.length > 0) {
+      event.preventDefault();
+      setHighlightedProductIndex((current) => {
+        if (event.key === "ArrowDown") return current >= filteredProducts.length - 1 ? 0 : current + 1;
+        return current <= 0 ? filteredProducts.length - 1 : current - 1;
+      });
+      return;
+    }
+
+    if (event.key === "Escape" && showProductOptions) {
+      event.preventDefault();
+      closeProductPicker();
+    }
   };
 
   const addItem = useCallback(() => {
@@ -468,16 +662,11 @@ export default function SalesStartPage({
       return;
     }
     const alreadyReserved = reservedStock(cart, matchedFromSearch.id);
-    if (alreadyReserved + movement > matchedFromSearch.stock) {
-      Toast.error(`Estoque insuficiente. Disponível: ${formatMeasure(matchedFromSearch.stock - alreadyReserved, matchedFromSearch.unit)}.`);
-      return;
-    }
+    const tracksStock = matchedFromSearch.stock > 0;
     const remaining = matchedFromSearch.stock - alreadyReserved - movement;
-    if (isLowStock(remaining)) {
+    if (tracksStock && isLowStock(remaining)) {
       Toast.warning(
-        remaining <= 0
-          ? `${matchedFromSearch.name} vai zerar o estoque.`
-          : `${matchedFromSearch.name} ficará com estoque baixo: ${formatMeasure(remaining, matchedFromSearch.unit)}.`,
+        `${matchedFromSearch.name} ficará com estoque baixo: ${formatMeasure(remaining, matchedFromSearch.unit)}.`,
       );
     }
 
@@ -517,6 +706,84 @@ export default function SalesStartPage({
     setQuantityInput("1");
     productInputRef.current?.focus();
   }, [cart, filteredProducts, productSearch, quantity, selectedProduct]);
+
+  const placeScannedProduct = (code: string) => {
+    const found = findScannedProduct(products, code);
+    const scan = scanRef.current;
+    if (found === "ambiguous") {
+      setProductSearch(scan.searchBefore);
+      setQuantityInput(scan.quantityBefore);
+      setShowProductOptions(false);
+      Toast.error("Mais de um produto usa esse código.");
+      return;
+    }
+    if (!found) {
+      setProductSearch(scan.searchBefore);
+      setQuantityInput(scan.quantityBefore);
+      setShowProductOptions(false);
+      Toast.error("Nenhum produto com esse código.");
+      return;
+    }
+    if (found.unit === "kg") {
+      selectProductOption(found);
+      return;
+    }
+
+    const amount = 1;
+    const lineUnit: MeasureUnit = found.unit === "l" ? "un" : found.unit;
+    const movement = stockMovement(found.unit, amount);
+    const alreadyReserved = reservedStock(cart, found.id);
+    const tracksStock = found.stock > 0;
+    const remaining = found.stock - alreadyReserved - movement;
+    if (tracksStock && isLowStock(remaining)) {
+      Toast.warning(
+        `${found.name} ficará com estoque baixo: ${formatMeasure(remaining, found.unit)}.`,
+      );
+    }
+
+    setCart((current) => {
+      const existing = current.find((item) => item.id === found.id && item.unit === lineUnit);
+      if (!existing) {
+        return [
+          ...current,
+          {
+            id: found.id,
+            code: found.code,
+            name: found.name,
+            unit: lineUnit,
+            quantity: amount,
+            stockQuantity: movement,
+            deductMl: found.unit === "l" ? ML_PER_LIQUID_UNIT : undefined,
+            unitPrice: found.salePrice,
+            discount: 0,
+            surcharge: 0,
+          },
+        ];
+      }
+      return current.map((item) =>
+        item.id === found.id && item.unit === lineUnit
+          ? {
+              ...item,
+              quantity: item.quantity + amount,
+              stockQuantity: item.stockQuantity + movement,
+            }
+          : item,
+      );
+    });
+    setSelectedProductId(found.id);
+    setProductSearch(found.code);
+    setShowProductOptions(false);
+    setHighlightedProductIndex(0);
+    setQuantityInput("1");
+    window.setTimeout(() => {
+      const input = productInputRef.current;
+      if (!input) return;
+      input.focus();
+      input.select();
+    }, 0);
+  };
+
+  placeScannedProductRef.current = placeScannedProduct;
 
   const removeItem = (id: string) => {
     setCart((current) => current.filter((item) => item.id !== id));
@@ -577,9 +844,6 @@ export default function SalesStartPage({
   }, [cart.length, formatMoneyBr, loadCashStatus, subtotal]);
 
   const focusProductSearch = useCallback(() => {
-    openProductListRef.current = true;
-    setShowProductOptions(true);
-    setHighlightedProductIndex(0);
     productInputRef.current?.focus();
     productInputRef.current?.select();
   }, []);
@@ -681,10 +945,11 @@ export default function SalesStartPage({
         return;
       }
 
+      const storedPayment = paymentType === "credito" ? creditPaymentCode(creditInstallments) : paymentType;
       const result = await salesHistoryService.register({
         customerName: "Consumidor",
         customerCpf: cpfNota || "-",
-        paymentType,
+        paymentType: storedPayment,
         totalAmount: formatMoneyBr(payable),
         subtotalAmount: formatMoneyBr(subtotal),
         couponCode: appliedCoupon?.code ?? "",
@@ -701,7 +966,7 @@ export default function SalesStartPage({
           saleNumber: result.saleNumber,
           customerName: "Consumidor",
           customerCpf: cpfNota || "-",
-          paymentType,
+          paymentType: storedPayment,
           totalAmount: formatMoneyBr(payable),
           operatorName,
           items: cart.map((item) => ({
@@ -729,8 +994,8 @@ export default function SalesStartPage({
             }
           : null,
         customerCpf: cpfNota || "-",
-        paymentType,
-        paymentLabel: getPaymentLabel(paymentType),
+        paymentType: storedPayment,
+        paymentLabel: formatPaymentLabel(storedPayment, payable),
         operatorName,
         subtotal: payable,
         couponCode: appliedCoupon?.code,
@@ -769,10 +1034,78 @@ export default function SalesStartPage({
     setShowProductOptions(false);
     setQuantityInput("1");
     setPaymentType("dinheiro");
+    setCreditInstallments(1);
     setCpfNota("");
     setCashGiven("");
     window.setTimeout(() => productInputRef.current?.focus(), 0);
   };
+
+  useEffect(() => {
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.repeat || event.ctrlKey || event.altKey || event.metaKey) return;
+      if (event.key === "Shift") return;
+      if (checkoutOpen || couponOpen || lineAdjustment || receiptPreview) return;
+
+      const scan = scanRef.current;
+      const now = performance.now();
+      const key = event.key;
+      const target = event.target;
+      if (target === productInputRef.current || target === productModalInputRef.current) {
+        scan.buffer = "";
+        scan.armed = false;
+        return;
+      }
+
+      if (key === "Enter" || key === "Tab") {
+        const gaps = Math.max(scan.buffer.length - 1, 1);
+        const fast = scan.armed && scan.buffer.length >= MIN_SCAN_LENGTH && (scan.lastAt - scan.startedAt) / gaps <= SCAN_GAP_MS;
+        if (!fast) {
+          scan.buffer = "";
+          scan.armed = false;
+          return;
+        }
+        event.preventDefault();
+        event.stopPropagation();
+        const code = scan.buffer;
+        scan.buffer = "";
+        scan.armed = false;
+        placeScannedProductRef.current(code);
+        return;
+      }
+
+      if (key.length !== 1) {
+        scan.buffer = "";
+        scan.armed = false;
+        return;
+      }
+
+      const gap = scan.buffer ? now - scan.lastAt : SCAN_GAP_MS + 1;
+      if (gap > SCAN_GAP_MS) {
+        scan.buffer = "";
+        scan.armed = false;
+        scan.startedAt = now;
+        scan.searchBefore = productSearch;
+        scan.quantityBefore = quantityInput;
+      }
+
+      scan.buffer += key;
+      scan.lastAt = now;
+      const steps = scan.buffer.length - 1;
+      if (steps >= 1 && (now - scan.startedAt) / steps <= SCAN_GAP_MS) {
+        if (!scan.armed) {
+          setProductSearch(scan.searchBefore);
+          setQuantityInput(scan.quantityBefore);
+          setShowProductOptions(false);
+        }
+        scan.armed = true;
+        event.preventDefault();
+        event.stopPropagation();
+      }
+    };
+
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [checkoutOpen, couponOpen, lineAdjustment, productSearch, quantityInput, receiptPreview]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -831,7 +1164,10 @@ export default function SalesStartPage({
         if (!checkoutOpen) openPayment();
       }
       if (event.key === "Enter" && isInput && !checkoutOpen) {
-        if (target === productInputRef.current && showProductOptions) {
+        if (
+          showProductOptions &&
+          (target === productInputRef.current || target === productModalInputRef.current)
+        ) {
           return;
         }
         if (target === productInputRef.current || target === qtyInputRef.current) {
@@ -845,7 +1181,13 @@ export default function SalesStartPage({
           setCheckoutOpen(false);
           return;
         }
-        if (showProductOptions || isInput) return;
+        if (showProductOptions) {
+          event.preventDefault();
+          setShowProductOptions(false);
+          productInputRef.current?.focus();
+          return;
+        }
+        if (isInput) return;
       }
     };
 
@@ -901,19 +1243,9 @@ export default function SalesStartPage({
             </div>
           </div>
         </header>
-        {products.some((item) => isLowStock(item.stock)) && (
+        {lowStockPreview.total > 0 && (
           <div className="px-3 pt-3">
-            <LowStockBanner
-              items={products
-                .filter((item) => isLowStock(item.stock))
-                .map((item) => ({
-                  id: item.id,
-                  name: item.name,
-                  code: item.code,
-                  unit: item.unit,
-                  quantity: item.stock,
-                }))}
-            />
+            <LowStockBanner items={lowStockPreview.items} total={lowStockPreview.total} />
           </div>
         )}
 
@@ -929,82 +1261,41 @@ export default function SalesStartPage({
                 <input
                   ref={productInputRef}
                   value={productSearch}
-                  onChange={(event) => {
-                    setProductSearch(event.target.value);
-                    setSelectedProductId("");
-                    setShowProductOptions(true);
-                    setHighlightedProductIndex(0);
-                  }}
-                  onFocus={() => {
-                    if (openProductListRef.current) {
-                      openProductListRef.current = false;
-                      setShowProductOptions(true);
-                      setHighlightedProductIndex(0);
-                      return;
-                    }
-                    // Evita reabrir o autocomplete automaticamente após adicionar item no mobile.
-                    const hasSearch = productSearch.trim().length > 0;
-                    setShowProductOptions(hasSearch);
-                    if (hasSearch && filteredProducts.length > 0) setHighlightedProductIndex(0);
-                  }}
-                  onBlur={() => window.setTimeout(() => setShowProductOptions(false), 120)}
-                  onKeyDown={(event) => {
-                    if (!showProductOptions) return;
-
-                    if (event.key === "ArrowDown") {
-                      event.preventDefault();
-                      if (filteredProducts.length === 0) return;
-                      setHighlightedProductIndex((current) =>
-                        current >= filteredProducts.length - 1 ? 0 : current + 1,
-                      );
-                    }
-
-                    if (event.key === "ArrowUp") {
-                      event.preventDefault();
-                      if (filteredProducts.length === 0) return;
-                      setHighlightedProductIndex((current) =>
-                        current <= 0 ? filteredProducts.length - 1 : current - 1,
-                      );
-                    }
-
-                    if (event.key === "Enter") {
-                      event.preventDefault();
-                      const product = filteredProducts[highlightedProductIndex];
-                      if (product) {
-                        selectProductOption(product);
-                      }
-                    }
-
-                    if (event.key === "Escape") {
-                      event.preventDefault();
-                      setShowProductOptions(false);
-                    }
-                  }}
+                  onChange={(event) => updateProductSearch(event.target.value)}
+                  onKeyDown={handleProductSearchKeyDown}
                   className="input-field h-10 w-full pl-9 text-sm"
                   autoComplete="off"
                 />
-                {showProductOptions && (
+                {productSearch.trim().length > 0 && !showProductOptions && productSearch.trim() !== selectedProduct?.code && (
                   <ul className="absolute left-0 right-0 top-full z-layer-popover mt-1 max-h-44 overflow-y-auto rounded-xl border border-border-secondary bg-bg-light text-text-primary shadow-lg">
                     {filteredProducts.length > 0 ? (
-                      filteredProducts.map((item, index) => (
-                        <li
-                          key={item.id}
-                          className={`cursor-pointer border-b border-border-primary px-3 py-2 text-xs ${
-                            highlightedProductIndex === index ? "bg-hover-light" : "hover:bg-hover-light"
-                          }`}
-                          onMouseEnter={() => setHighlightedProductIndex(index)}
-                          onMouseDown={() => {
-                            selectProductOption(item);
-                          }}
-                        >
-                          <p className="font-semibold">{item.name}</p>
-                          <p className="text-[11px] text-text-secondary">
-                            {item.code} · {item.unit === "kg" ? "quilo" : "unidade"}
-                          </p>
+                      filteredProducts.slice(0, DROPDOWN_LIMIT).map((item, index) => (
+                        <li key={item.id} className="border-b border-border-primary last:border-b-0">
+                          <button
+                            type="button"
+                            className={`flex w-full items-center gap-2 px-3 py-2 text-left ${
+                              highlightedProductIndex === index ? "bg-hover-light" : "hover:bg-hover-light"
+                            }`}
+                            onMouseEnter={() => setHighlightedProductIndex(index)}
+                            onMouseDown={(event) => {
+                              event.preventDefault();
+                              selectProductOption(item);
+                            }}
+                          >
+                            <span className="min-w-0 flex-1">
+                              <span className="block truncate text-xs font-semibold">{item.name}</span>
+                              <span className="block text-[11px] text-text-secondary">
+                                {item.code} · {unitLabel(item.unit)}
+                              </span>
+                            </span>
+                            <span className="shrink-0 text-xs font-bold tabular-nums">
+                              R$ {formatMoneyBr(item.salePrice)}
+                            </span>
+                          </button>
                         </li>
                       ))
                     ) : (
-                      <li className="px-2 py-2 text-xs text-text-secondary">Nenhum produto encontrado.</li>
+                      <li className="px-3 py-2 text-xs text-text-secondary">Nenhum produto encontrado.</li>
                     )}
                   </ul>
                 )}
@@ -1124,7 +1415,18 @@ export default function SalesStartPage({
                   : "border-primary/20 bg-primary/10 text-primary"
               }`}
             >
-              {cashLabel}
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span>{cashLabel}</span>
+                {!cashCanSell && cashStatus ? (
+                  <button
+                    type="button"
+                    onClick={() => setAskCash(true)}
+                    className="rounded-lg bg-primary px-3 py-1 text-xs font-bold text-white"
+                  >
+                    Abrir caixa
+                  </button>
+                ) : null}
+              </div>
             </div>
 
             <div className="border-b border-border-primary px-3 py-3">
@@ -1132,6 +1434,11 @@ export default function SalesStartPage({
               <h2 className="text-center font-display text-xl font-semibold leading-none tracking-tight text-text-primary md:text-3xl">
                 {activeProductName || "AGUARDANDO PRODUTO"}
               </h2>
+              {activeProductCode ? (
+                <p className="mt-1 text-center text-sm font-semibold text-text-secondary">
+                  Código {activeProductCode}
+                </p>
+              ) : null}
             </div>
 
             <div className="flex min-h-0 flex-1 flex-col px-3 py-3">
@@ -1353,6 +1660,91 @@ export default function SalesStartPage({
         </main>
       </div>
 
+      {productPickerOpen && (
+        <div
+          className="fixed inset-0 z-layer-modal flex items-center justify-center bg-black/45 p-4"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) closeProductPicker();
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Produtos encontrados"
+            className="flex max-h-[min(640px,85vh)] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-border-primary bg-bg-light text-text-primary shadow-xl"
+          >
+            <div className="flex items-start justify-between gap-3 border-b border-border-primary px-4 py-3">
+              <div>
+                <h2 className="text-lg font-semibold">Escolha o produto</h2>
+                <p className="text-xs text-text-secondary">
+                  {productMatches.total > filteredProducts.length
+                    ? `${filteredProducts.length} de ${productMatches.total} produtos para `
+                    : productMatches.total === 1
+                      ? "1 produto para "
+                      : `${productMatches.total} produtos para `}
+                  “{productSearch.trim()}”
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={closeProductPicker}
+                className="rounded-lg p-1 text-text-secondary hover:bg-hover-light"
+                aria-label="Fechar"
+              >
+                <X size={18} />
+              </button>
+            </div>
+            <div className="border-b border-border-primary px-4 py-3">
+              <div className="relative">
+                <Search
+                  size={14}
+                  className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-text-tertiary"
+                />
+                <input
+                  ref={productModalInputRef}
+                  value={productSearch}
+                  onChange={(event) => updateProductSearch(event.target.value, true)}
+                  onKeyDown={handleProductSearchKeyDown}
+                  className="input-field h-10 w-full pl-9 text-sm"
+                  autoComplete="off"
+                />
+              </div>
+            </div>
+            <ul ref={productListRef} className="relative min-h-0 flex-1 overflow-y-auto">
+              {filteredProducts.length > 0 ? (
+                filteredProducts.map((item, index) => (
+                  <li key={item.id} id={`pdv-product-option-${index}`} className="border-b border-border-primary last:border-b-0">
+                    <button
+                      type="button"
+                      className={`flex w-full items-center gap-4 px-4 py-3 text-left ${
+                        highlightedProductIndex === index ? "bg-hover-light" : "hover:bg-hover-light"
+                      }`}
+                      onMouseEnter={() => setHighlightedProductIndex(index)}
+                      onMouseDown={(event) => {
+                        event.preventDefault();
+                        selectProductOption(item);
+                      }}
+                    >
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-sm font-semibold">{item.name}</span>
+                        <span className="block text-[11px] text-text-secondary">
+                          {item.code} · {unitLabel(item.unit)}
+                        </span>
+                      </span>
+                      <span className="shrink-0 text-right text-base font-bold tabular-nums">
+                        R$ {formatMoneyBr(item.salePrice)}
+                      </span>
+                    </button>
+                  </li>
+                ))
+              ) : (
+                <li className="px-4 py-6 text-center text-sm text-text-secondary">Nenhum produto encontrado.</li>
+              )}
+            </ul>
+          </div>
+        </div>
+      )}
+
       {couponOpen && (
         <div className="fixed inset-0 z-layer-modal flex items-center justify-center bg-black/45 p-4">
           <form
@@ -1466,6 +1858,23 @@ export default function SalesStartPage({
                 </select>
               </label>
 
+              {paymentType === "credito" && (
+                <label className="block">
+                  <span className="mb-1.5 block text-sm text-text-secondary">Parcelas</span>
+                  <select
+                    value={creditInstallments}
+                    onChange={(event) => setCreditInstallments(Number(event.target.value))}
+                    className="input-field w-full"
+                  >
+                    {Array.from({ length: 12 }, (_, index) => index + 1).map((times) => (
+                      <option key={times} value={times}>
+                        {times}x
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+
               {paymentType === "dinheiro" && (
                 <label className="block">
                   <span className="mb-1.5 block text-sm text-text-secondary">Valor recebido</span>
@@ -1500,6 +1909,14 @@ export default function SalesStartPage({
                     <span className="font-semibold text-success">R$ {formatMoneyBr(changeValue)}</span>
                   </div>
                 )}
+                {paymentType === "credito" && (
+                  <div className="mt-1 flex items-center justify-between">
+                    <span className="text-text-secondary">Parcelas</span>
+                    <span className="font-semibold text-text-primary">
+                      {installmentPhrase(creditInstallments, payable)}
+                    </span>
+                  </div>
+                )}
               </div>
             </div>
 
@@ -1514,6 +1931,21 @@ export default function SalesStartPage({
           </div>
         </div>
       )}
+
+      {askCash && cashStatus && !cashStatus.canSell ? (
+        <OpenCashForSaleDialog
+          status={cashStatus}
+          onClose={() => {
+            dismissedCashPrompt.current = true;
+            setAskCash(false);
+          }}
+          onOpened={(status) => {
+            dismissedCashPrompt.current = true;
+            setAskCash(false);
+            setCashStatus(status);
+          }}
+        />
+      ) : null}
 
       {receiptPreview ? (
         <ReceiptPreviewModal

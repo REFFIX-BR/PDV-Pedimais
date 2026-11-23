@@ -183,7 +183,9 @@ function adjustStock(companyId, lines) {
       if (!code || !Number.isFinite(quantity) || quantity <= 0) continue;
       const current = select.get(company, code);
       if (!current) continue;
-      const next = parseQty(current.productqnt) - quantity;
+      const currentQty = parseQty(current.productqnt);
+      if (currentQty <= 0) continue;
+      const next = Math.max(0, currentQty - quantity);
       update.run(formatQty(next, current.productunit), company, code);
     }
     database.exec("COMMIT");

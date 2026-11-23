@@ -442,10 +442,10 @@ function ProductFormDrawer({
               <label className="block">
                 <span className="mb-1.5 block text-sm text-text-secondary">
                   {value.productUnit === "l"
-                    ? "Estoque em litros *"
+                    ? "Estoque em litros"
                     : value.productUnit === "kg"
-                      ? "Estoque em quilos *"
-                      : "Quantidade do Produto *"}
+                      ? "Estoque em quilos"
+                      : "Quantidade do Produto"}
                 </span>
                 <input
                   value={value.productQnt}
@@ -454,7 +454,7 @@ function ProductFormDrawer({
                     setField("productQnt", sanitizeStockInput(event.target.value, value.productUnit || "un"))
                   }
                   className="input-field w-full"
-                  placeholder={value.productUnit === "l" ? "50" : value.productUnit === "kg" ? "12" : "Quantidade"}
+                  placeholder="Opcional"
                 />
               </label>
               <label className="block">
@@ -843,7 +843,6 @@ export default function ProductRegisterPage({ canDelete = true }: { canDelete?: 
       "productCode",
       "productSupplier",
       "productDescription",
-      "productQnt",
       "productUnitPrice",
       "productSalePrice",
       "totalPriceOnProduct",
@@ -860,11 +859,6 @@ export default function ProductRegisterPage({ canDelete = true }: { canDelete?: 
       return false;
     }
 
-    if (parseQuantity(form.productQnt) <= 0) {
-      Toast.error("A quantidade do produto deve ser maior que 0.");
-      return false;
-    }
-
     if (!form.productSupplier) {
       Toast.error("Selecione um fornecedor.");
       return false;
@@ -878,15 +872,19 @@ export default function ProductRegisterPage({ canDelete = true }: { canDelete?: 
 
     setSaving(true);
     try {
+      const payload = {
+        ...form,
+        productQnt: form.productQnt.trim() || "0",
+      };
       if (editingId) {
-        const updated = await productService.update(editingId, form);
+        const updated = await productService.update(editingId, payload);
         if (!updated) return;
         setProducts((current) =>
           current.map((product) => (product.id === editingId ? updated : product)),
         );
         Toast.success("Produto atualizado com sucesso.");
       } else {
-        const created = await productService.create(form);
+        const created = await productService.create(payload);
         if (!created) return;
         setProducts((current) => [created, ...current]);
         Toast.success("Produto cadastrado com sucesso.");

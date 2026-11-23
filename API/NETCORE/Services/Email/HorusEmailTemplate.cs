@@ -5,6 +5,7 @@
  */
 using System.Net;
 using System.Text;
+using HORUSPDV_API.Services;
 
 namespace HORUSPDV_API.Services.Email;
 
@@ -150,22 +151,7 @@ public static class HorusEmailTemplate
     }
 
     private static string FormatDateTimePtBr(DateTimeOffset value)
-    {
-        var brasiliaTime = TimeZoneInfo.ConvertTime(value, ResolveBrasiliaTimeZone());
-        return brasiliaTime.ToString("dd/MM/yyyy HH:mm");
-    }
-
-    private static TimeZoneInfo ResolveBrasiliaTimeZone()
-    {
-        try
-        {
-            return TimeZoneInfo.FindSystemTimeZoneById("America/Sao_Paulo");
-        }
-        catch (TimeZoneNotFoundException)
-        {
-            return TimeZoneInfo.FindSystemTimeZoneById("E. South America Standard Time");
-        }
-    }
+        => BrazilTime.ToBrazil(value).ToString("dd/MM/yyyy HH:mm");
 
     private static string NormalizeText(string value, string fallback)
     {

@@ -12,6 +12,8 @@ import PageLayout from "@/layout/PageLayout";
 import { customerService, type CustomerDto } from "@/services/api/customerService";
 import { productService, type ProductDto } from "@/services/api/productService";
 import { salesHistoryService, type SaleHistoryDto } from "@/services/api/salesHistoryService";
+import { formatBrazilDateTime } from "@/utils/brazilTime";
+import { formatPaymentLabel } from "@/utils/paymentLabel";
 
 type NoteKind = "nfce" | "nfe";
 
@@ -60,12 +62,6 @@ const EMPTY_RECIPIENT: Recipient = {
   cep: "",
 };
 
-const PAYMENT_LABEL: Record<string, string> = {
-  dinheiro: "Dinheiro",
-  pix: "PIX",
-  debito: "Cartão débito",
-  credito: "Cartão crédito",
-};
 
 function money(value: number) {
   return value.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
@@ -256,7 +252,7 @@ export default function FiscalPage() {
                     <span className="text-sm font-semibold text-text-primary">{money(sale.total)}</span>
                   </span>
                   <span className="mt-1 block truncate text-sm text-text-secondary">
-                    {sale.customerName} · {sale.saleDate}
+                    {sale.customerName} · {formatBrazilDateTime(sale.saleDate, true)}
                   </span>
                   {blocked ? (
                     <span className="mt-1 inline-block rounded-full bg-slate-100 px-2 py-0.5 text-xs font-semibold text-slate-600">
@@ -283,7 +279,7 @@ export default function FiscalPage() {
               </h2>
               <p className="mt-1 text-sm text-text-secondary">
                 {selected
-                  ? `${selected.saleDate}${selected.operatorName ? ` · ${selected.operatorName}` : ""} · ${PAYMENT_LABEL[selected.paymentType] || selected.paymentType || "Pagamento"}`
+                  ? `${formatBrazilDateTime(selected.saleDate, true)}${selected.operatorName ? ` · ${selected.operatorName}` : ""} · ${formatPaymentLabel(selected.paymentType) || "Pagamento"}`
                   : "Escolha a venda à esquerda. Os itens, o pagamento e o total entram na nota."}
               </p>
             </div>

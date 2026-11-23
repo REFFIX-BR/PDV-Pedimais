@@ -135,13 +135,16 @@ public class ProdutoAB(Connection connection)
                 var unitPrice = ReadString(reader, "ProductUnitPrice");
                 await reader.CloseAsync();
 
-                if (currentStock < item.Quantity)
+                if (currentStock <= 0)
                 {
-                    throw new InvalidOperationException(
-                        $"Estoque insuficiente para {productName}. Disponível: {currentStock}.");
+                    continue;
                 }
 
                 var nextStock = currentStock - item.Quantity;
+                if (nextStock < 0)
+                {
+                    nextStock = 0;
+                }
                 await using var update = new SqlCommand(
                     """
                     UPDATE Produtos

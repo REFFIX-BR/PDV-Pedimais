@@ -7,6 +7,7 @@ using System.Globalization;
 using HORUSPDV_API.Models.Requests;
 using HORUSPDV_API.Repositories.DataAccess;
 using HORUSPDV_API.Repositories.DatabaseAccess;
+using HORUSPDV_API.Services;
 using HORUSPDV_API.Services.Security;
 
 namespace HORUSPDV_API.Services.Caixa;
@@ -222,7 +223,7 @@ public class HorusCaixaService(CaixaAB caixaAB)
 
         if (openSession is not null)
         {
-            var openedToday = openSession.OpenedAt.Date == now.Date;
+            var openedToday = BrazilTime.ToBrazil(openSession.OpenedAt).Date == BrazilTime.ToBrazil(now).Date;
             var withinPeriod = now - openSession.OpenedAt <= MaxOpenPeriod;
 
             // Cada operador vende só com o próprio caixa, aberto no dia e por até 24 horas.
@@ -340,8 +341,15 @@ public class HorusCaixaService(CaixaAB caixaAB)
 
     private static decimal SumPayments(List<CaixaVendaAD> sales, string paymentType)
         => sales
-            .Where(item => item.PaymentType.Equals(paymentType, StringComparison.OrdinalIgnoreCase))
+            .Where(item => PaymentMatches(item.PaymentType, paymentType))
             .Sum(item => ParseMoney(item.TotalAmount));
+
+    private static bool PaymentMatches(string stored, string paymentType)
+    {
+        var value = (stored ?? "").Trim();
+        return value.Equals(paymentType, StringComparison.OrdinalIgnoreCase)
+            || value.StartsWith(paymentType + " ", StringComparison.OrdinalIgnoreCase);
+    }
 
     private static string NormalizeMoney(string value)
     {

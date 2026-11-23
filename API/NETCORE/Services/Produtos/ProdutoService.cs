@@ -58,9 +58,9 @@ public class ProdutoService(ProdutoAB produtosAB, FornecedorAB fornecedoresAB) :
 
         var quantity = ParseMoney(request.ProductQnt);
         var unit = NormalizeUnit(request.ProductUnit);
-        if (quantity <= 0)
+        if (quantity < 0)
         {
-            throw new InvalidOperationException("Quantidade do produto deve ser maior que zero.");
+            throw new InvalidOperationException("Quantidade do produto não pode ser negativa.");
         }
 
         if (unit == "un" && quantity != decimal.Truncate(quantity))
@@ -110,7 +110,7 @@ public class ProdutoService(ProdutoAB produtosAB, FornecedorAB fornecedoresAB) :
         ProductSupplier = request.ProductSupplier.Trim(),
         ProductDescription = request.ProductDescription.Trim(),
         ProductUnit = NormalizeUnit(request.ProductUnit),
-        ProductQnt = request.ProductQnt,
+        ProductQnt = string.IsNullOrWhiteSpace(request.ProductQnt) ? "0" : request.ProductQnt.Trim(),
         ProductUnitPrice = request.ProductUnitPrice,
         ProductSalePrice = request.ProductSalePrice,
         TotalPriceOnProduct = request.TotalPriceOnProduct

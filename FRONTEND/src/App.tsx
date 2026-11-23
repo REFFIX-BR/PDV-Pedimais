@@ -8,6 +8,7 @@ import { CircleHelp, Menu } from "lucide-react";
 import AppVersionLabel from "@/components/Desktop/AppVersionLabel";
 import DesktopUpdateNotice from "@/components/Desktop/DesktopUpdateNotice";
 import AppSidebar, { type PageKey } from "@/components/AppSidebar/AppSidebar";
+import OpenCashForSaleDialog from "@/components/Admin/OpenCashForSaleDialog";
 import PlanExpiredModal from "@/components/Plan/PlanExpiredModal";
 import LowStockBell from "@/components/Stock/LowStockBell";
 import LoadingBar from "@/components/Loading/LoadingBar";
@@ -24,7 +25,7 @@ import type { RegisterFormPayload } from "@/pages/Auth/types";
 import { authService } from "@/services/api/authService";
 import { TransportError } from "@/services/api/apiClient";
 import { startOutboxSync } from "@/services/offline/outbox";
-import { cashRegisterService } from "@/services/api/cashRegisterService";
+import { cashRegisterService, type CashRegisterStatusDto } from "@/services/api/cashRegisterService";
 import {
   clearAuthSession,
   getStoredAuthUser,
@@ -149,6 +150,7 @@ export default function App() {
       "configuracoes",
     ].includes(value);
 
+  const [cashPrompt, setCashPrompt] = useState<CashRegisterStatusDto | null>(null);
   const [collapsed, setCollapsed] = useState(false);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [tourOpen, setTourOpen] = useState(false);
@@ -352,37 +354,7 @@ export default function App() {
     }
   };
 
-  const handleOpenSalesInNewTab = async () => {
-    try {
-      const cashStatus = await cashRegisterService.status();
-      if (!cashStatus?.canSell) {
-        const shouldOpenCashRegister = await statusDialog.confirm(
-          cashStatus?.blockReason ||
-            "Abra o seu caixa antes de vender.",
-          {
-            confirmIntent: "success",
-            cancelLabel: "Agora não",
-            confirmLabel: "Abrir caixa",
-          },
-        );
-
-        if (shouldOpenCashRegister) {
-          setActivePage("caixa");
-        }
-
-        setMobileSidebarOpen(false);
-        return;
-      }
-    } catch (error) {
-      Toast.error(
-        error instanceof Error
-          ? error.message
-          : "Não foi possível validar o status do caixa.",
-      );
-      setMobileSidebarOpen(false);
-      return;
-    }
-
+  const openSalesTab = async () => {
     const url = new URL(window.location.href);
     url.searchParams.set("pdv", "1");
 
@@ -414,6 +386,35 @@ export default function App() {
 
     posTabRef.current.focus();
     setMobileSidebarOpen(false);
+  };
+
+  const handleOpenSalesInNewTab = async () => {
+    try {
+      const cashStatus = await cashRegisterService.status();
+      if (!cashStatus?.canSell) {
+        setCashPrompt(
+          cashStatus ?? {
+            state: "fechado",
+            canSell: false,
+            blockReason: "Abra o seu caixa antes de vender.",
+            serverNow: new Date().toISOString(),
+            history: [],
+          },
+        );
+        setMobileSidebarOpen(false);
+        return;
+      }
+    } catch (error) {
+      Toast.error(
+        error instanceof Error
+          ? error.message
+          : "Não foi possível validar o status do caixa.",
+      );
+      setMobileSidebarOpen(false);
+      return;
+    }
+
+    void openSalesTab();
   };
 
   const handleLogin = async (
@@ -846,6 +847,16 @@ export default function App() {
         </main>
       </Suspense>
       {statusDialog.Dialog}
+      {cashPrompt ? (
+        <OpenCashForSaleDialog
+          status={cashPrompt}
+          onClose={() => setCashPrompt(null)}
+          onOpened={() => {
+            setCashPrompt(null);
+            void openSalesTab();
+          }}
+        />
+      ) : null}
       {planModal}
     </div>
   );

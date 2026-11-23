@@ -3,16 +3,18 @@ import { formatStockQuantity, LOW_STOCK_LIMIT, type LowStockItem } from "@/domai
 
 type LowStockBannerProps = {
   items: LowStockItem[];
+  total?: number;
   onOpen?: () => void;
 };
 
-export default function LowStockBanner({ items, onOpen }: LowStockBannerProps) {
-  if (items.length === 0) return null;
+export default function LowStockBanner({ items, total, onOpen }: LowStockBannerProps) {
+  const count = total ?? items.length;
+  if (count === 0) return null;
   const preview = items
     .slice(0, 3)
     .map((item) => `${item.name} (${formatStockQuantity(item.quantity, item.unit)})`)
     .join(", ");
-  const extra = items.length > 3 ? ` e mais ${items.length - 3}` : "";
+  const extra = count > 3 ? ` e mais ${count - 3}` : "";
 
   return (
     <div
@@ -23,7 +25,7 @@ export default function LowStockBanner({ items, onOpen }: LowStockBannerProps) {
         <TriangleAlert size={18} className="mt-0.5 shrink-0" />
         <p className="text-sm">
           <span className="font-semibold">Estoque baixo. </span>
-          {items.length === 1 ? "1 produto" : `${items.length} produtos`} com {LOW_STOCK_LIMIT} ou menos: {preview}
+          {count === 1 ? "1 produto" : `${count} produtos`} com {LOW_STOCK_LIMIT} ou menos: {preview}
           {extra}.
         </p>
       </div>

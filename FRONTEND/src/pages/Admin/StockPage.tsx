@@ -293,8 +293,8 @@ export default function StockPage() {
       Toast.error("Selecione um fornecedor.");
       return;
     }
-    if (quantity <= 0) {
-      Toast.error("A quantidade do produto deve ser maior que zero.");
+    if (quantity < 0) {
+      Toast.error("A quantidade do produto não pode ser negativa.");
       return;
     }
     if (newProduct.productUnit === "un" && quantity !== Math.floor(quantity)) {

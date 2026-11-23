@@ -20,20 +20,13 @@ import {
   type CashSaleDto,
 } from "@/services/api/cashRegisterService";
 import { OUTBOX_SENT_EVENT } from "@/services/offline/outbox";
+import { formatBrazilDateTime } from "@/utils/brazilTime";
+import { formatPaymentLabel } from "@/utils/paymentLabel";
 
 type CashRegisterMode = "caixa" | "sangria" | "suprimento";
 
 function formatDateTime(value?: string | null) {
-  if (!value) return "-";
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-  return date.toLocaleString("pt-BR", {
-    day: "2-digit",
-    month: "2-digit",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
+  return formatBrazilDateTime(value);
 }
 
 function formatElapsed(minutes: number) {
@@ -119,11 +112,7 @@ function MovementCard({
 }
 
 function paymentLabel(paymentType: string) {
-  if (paymentType === "dinheiro") return "Dinheiro";
-  if (paymentType === "pix") return "PIX";
-  if (paymentType === "debito") return "Cartão débito";
-  if (paymentType === "credito") return "Cartão crédito";
-  return paymentType || "-";
+  return formatPaymentLabel(paymentType);
 }
 
 function SaleRow({ sale }: { sale: CashSaleDto }) {

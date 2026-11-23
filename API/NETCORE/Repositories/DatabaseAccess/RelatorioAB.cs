@@ -6,6 +6,7 @@
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
+using HORUSPDV_API.Services;
 
 namespace HORUSPDV_API.Repositories.DatabaseAccess;
 
@@ -57,7 +58,7 @@ public class RelatorioAB(Connection connection)
             .OrderByDescending(item => item.SaleDate)
             .Select(item => Row(
                 ("saleNumber", item.SaleNumber),
-                ("data", item.SaleDate.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss")),
+                ("data", BrazilTime.ToBrazil(item.SaleDate).ToString("yyyy-MM-dd HH:mm:ss")),
                 ("cliente", item.CustomerName),
                 ("pagamento", item.PaymentType),
                 ("produto", item.ProductName),
@@ -172,8 +173,8 @@ public class RelatorioAB(Connection connection)
         var rows = (await ListarCaixasAsync(companyId))
             .Where(item => item.OpenedAt >= startDate && item.OpenedAt < endDate)
             .Select(item => Row(
-                ("abertura", item.OpenedAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss")),
-                ("fechamento", item.ClosedAt?.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss") ?? "-"),
+                ("abertura", BrazilTime.ToBrazil(item.OpenedAt).ToString("yyyy-MM-dd HH:mm:ss")),
+                ("fechamento", item.ClosedAt is null ? "-" : BrazilTime.ToBrazil(item.ClosedAt.Value).ToString("yyyy-MM-dd HH:mm:ss")),
                 ("operador", item.OperatorName),
                 ("valorAbertura", FormatMoney(item.OpeningAmount)),
                 ("valorFechamento", FormatMoney(item.ClosingAmount)),
@@ -311,14 +312,14 @@ public class RelatorioAB(Connection connection)
     {
         var startTime = GetTime(filters, "startTime");
         var endTime = GetTime(filters, "endTime");
-        var localTime = saleDate.ToLocalTime().TimeOfDay;
+        var localTime = BrazilTime.ToBrazil(saleDate).TimeOfDay;
         return (startTime is null || localTime >= startTime) &&
                (endTime is null || localTime <= endTime);
     }
 
     private static (string Label, DateTime Sort) BuildPeriodKey(DateTimeOffset date, string groupBy)
     {
-        var local = date.ToLocalTime().Date;
+        var local = BrazilTime.ToBrazil(date).Date;
         if (groupBy == "monthly")
         {
             var month = new DateTime(local.Year, local.Month, 1);

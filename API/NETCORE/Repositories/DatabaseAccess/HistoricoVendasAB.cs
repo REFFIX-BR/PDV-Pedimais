@@ -116,7 +116,7 @@ public class HistoricoVendasAB(Connection connection)
                     Quantity = item.Quantity,
                     UnitPrice = item.UnitPrice,
                     ItemTotal = CalculateTotal(item.UnitPrice, item.Quantity),
-                    SaleDate = now.LocalDateTime.ToString("dd/MM/yyyy HH:mm:ss")
+                    SaleDate = now.ToString("o")
                 });
             }
 
@@ -206,13 +206,16 @@ public class HistoricoVendasAB(Connection connection)
             item.UnitPrice = string.IsNullOrWhiteSpace(salePrice) ? unitPrice : salePrice;
             await reader.CloseAsync();
 
-            if (currentStock < item.Quantity)
+            if (currentStock <= 0)
             {
-                throw new InvalidOperationException(
-                    $"Estoque insuficiente para {item.ProductName}. Disponível: {FormatQuantity(currentStock)}.");
+                continue;
             }
 
             var nextStock = currentStock - item.Quantity;
+            if (nextStock < 0)
+            {
+                nextStock = 0;
+            }
             await using var update = new SqlCommand(
                 """
                 UPDATE Produtos
@@ -247,7 +250,7 @@ public class HistoricoVendasAB(Connection connection)
         RefundedAmount = ReadString(reader, "RefundedAmount"),
         UnitPrice = ReadString(reader, "UnitPrice"),
         ItemTotal = ReadString(reader, "ItemTotal"),
-        SaleDate = reader.GetDateTimeOffset(reader.GetOrdinal("SaleDate")).LocalDateTime.ToString("dd/MM/yyyy HH:mm:ss")
+        SaleDate = reader.GetDateTimeOffset(reader.GetOrdinal("SaleDate")).ToString("o")
     };
 
     private static Task EnsurePrintColumnsAsync(SqlConnection db)

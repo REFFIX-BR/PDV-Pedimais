@@ -1,9 +1,10 @@
 /**
  * Arquivo: src/components/Admin/ReceiptPreviewModal.tsx
- * Objetivo: exibir e imprimir uma prévia de cupom não fiscal reutilizável no PDV.
+ * Objetivo: exibir e imprimir o comprovante da venda no PDV.
   * Entradas esperadas: recebe dados da venda, itens, empresa e callbacks para fechar/imprimir o recibo.
 */
 import { Printer, ReceiptText, X } from "lucide-react";
+import { formatBrazilDateTime } from "@/utils/brazilTime";
 
 export type PaymentType = "dinheiro" | "pix" | "debito" | "credito" | string;
 
@@ -48,16 +49,7 @@ export type SaleReceipt = {
 };
 
 function formatReceiptDate(value: string) {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-  return date.toLocaleString("pt-BR", {
-    day: "2-digit",
-    month: "2-digit",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-  });
+  return formatBrazilDateTime(value, true);
 }
 
 function escapeHtml(value: string) {
@@ -100,7 +92,7 @@ function buildReceiptPrintHtml(receipt: SaleReceipt, formatMoney: (value: number
 <html lang="pt-BR">
   <head>
     <meta charset="utf-8" />
-    <title>Cupom ${escapeHtml(receipt.saleNumber)}</title>
+    <title>Comprovante ${escapeHtml(receipt.saleNumber)}</title>
     <style>
       @page { size: 80mm auto; margin: 4mm; }
       * { box-sizing: border-box; }
@@ -129,7 +121,7 @@ function buildReceiptPrintHtml(receipt: SaleReceipt, formatMoney: (value: number
       </section>
       <div class="divider"></div>
       <section>
-        <div>CUPOM NAO FISCAL</div>
+        <div>COMPROVANTE</div>
         <div>Venda: ${escapeHtml(receipt.saleNumber)}</div>
         <div>Emissao: ${escapeHtml(formatReceiptDate(receipt.issuedAt))}</div>
         <div>Operador: ${escapeHtml(receipt.operatorName || "-")}</div>
@@ -202,7 +194,7 @@ export default function ReceiptPreviewModal({
             </span>
             <div>
               <h2 className="text-base font-semibold text-text-primary">Previa de impressao</h2>
-              <p className="text-xs text-text-secondary">Cupom da venda {receipt.saleNumber}</p>
+              <p className="text-xs text-text-secondary">Comprovante da venda {receipt.saleNumber}</p>
             </div>
           </div>
           <button
@@ -230,7 +222,7 @@ export default function ReceiptPreviewModal({
               <div className="my-3 border-t border-dashed border-slate-500" />
 
               <div className="space-y-1">
-                <p>CUPOM NAO FISCAL</p>
+                <p>COMPROVANTE</p>
                 <p>Venda: {receipt.saleNumber}</p>
                 <p>Emissao: {formatReceiptDate(receipt.issuedAt)}</p>
                 <p>Operador: {receipt.operatorName}</p>
@@ -315,7 +307,7 @@ export default function ReceiptPreviewModal({
               {receipt.printedAt ? (
                 <div>
                   <dt className="text-xs uppercase text-text-tertiary">Solicitada em</dt>
-                  <dd className="font-semibold text-text-primary">{receipt.printedAt}</dd>
+                  <dd className="font-semibold text-text-primary">{formatReceiptDate(receipt.printedAt)}</dd>
                 </div>
               ) : null}
               <div>
