@@ -1108,7 +1108,7 @@ export default function SalesStartPage({
   }, [checkoutOpen, couponOpen, lineAdjustment, productSearch, quantityInput, receiptPreview]);
 
   useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
       if (couponOpen) {
         if (event.key === "Escape") {
           event.preventDefault();
