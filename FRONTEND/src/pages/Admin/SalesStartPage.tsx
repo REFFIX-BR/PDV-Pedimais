@@ -53,6 +53,8 @@ type Product = {
 const ML_PER_LIQUID_UNIT = 1000;
 const SCAN_GAP_MS = 100;
 const MIN_SCAN_LENGTH = 3;
+const FIELD_SCAN_GAP_MS = 70;
+const FIELD_SCAN_IDLE_MS = 90;
 const DROPDOWN_LIMIT = 4;
 const PICKER_LIMIT = 40;
 
@@ -272,6 +274,12 @@ export default function SalesStartPage({
     armed: false,
     searchBefore: "",
     quantityBefore: "",
+    fieldBuffer: "",
+    fieldStartedAt: 0,
+    fieldLastAt: 0,
+    fieldArmed: false,
+    fieldTimer: 0,
+    ignoreEnterUntil: 0,
   });
   const placeScannedProductRef = useRef<(code: string) => void>(() => undefined);
 
@@ -390,6 +398,18 @@ export default function SalesStartPage({
     return { items, total };
   }, [products]);
 
+  const grossSubtotal = useMemo(
+    () => cart.reduce((sum, item) => sum + lineGross(item), 0),
+    [cart],
+  );
+  const itemsDiscount = useMemo(
+    () => cart.reduce((sum, item) => sum + Math.max(0, item.discount), 0),
+    [cart],
+  );
+  const itemsSurcharge = useMemo(
+    () => cart.reduce((sum, item) => sum + Math.max(0, item.surcharge), 0),
+    [cart],
+  );
   const subtotal = useMemo(
     () => cart.reduce((sum, item) => sum + lineAmount(item), 0),
     [cart],
@@ -541,6 +561,7 @@ export default function SalesStartPage({
   useEffect(() => {
     const term = productSearch.trim();
     if (!term || term === selectedProduct?.code) return;
+    if (/^\d{3,}$/.test(term)) return;
     if (productMatches.total > DROPDOWN_LIMIT) {
       setShowProductOptions(true);
     }
@@ -617,6 +638,12 @@ export default function SalesStartPage({
     if (event.key === "Enter") {
       event.preventDefault();
       event.stopPropagation();
+      const term = productSearch.trim();
+      const scanned = findScannedProduct(products, term);
+      if (scanned && scanned !== "ambiguous") {
+        placeScannedProduct(term);
+        return;
+      }
       if (showProductOptions) {
         const product = filteredProducts[highlightedProductIndex];
         if (product) selectProductOption(product);
@@ -1050,9 +1077,67 @@ export default function SalesStartPage({
       const now = performance.now();
       const key = event.key;
       const target = event.target;
-      if (target === productInputRef.current || target === productModalInputRef.current) {
+      if (target === productModalInputRef.current) {
         scan.buffer = "";
         scan.armed = false;
+        return;
+      }
+      if (target === productInputRef.current) {
+        if ((key === "Enter" || key === "Tab") && now < scan.ignoreEnterUntil) {
+          event.preventDefault();
+          event.stopPropagation();
+          return;
+        }
+        if (key === "Enter" || key === "Tab") {
+          if (scan.fieldArmed && scan.fieldBuffer.length >= 8) {
+            event.preventDefault();
+            event.stopPropagation();
+            const code = scan.fieldBuffer;
+            scan.fieldBuffer = "";
+            scan.fieldArmed = false;
+            if (scan.fieldTimer) window.clearTimeout(scan.fieldTimer);
+            scan.fieldTimer = 0;
+            scan.ignoreEnterUntil = now + 400;
+            placeScannedProductRef.current(code);
+          } else {
+            scan.fieldBuffer = "";
+            scan.fieldArmed = false;
+          }
+          return;
+        }
+        if (key.length !== 1 || !/\d/.test(key)) {
+          scan.fieldBuffer = "";
+          scan.fieldArmed = false;
+          if (scan.fieldTimer) window.clearTimeout(scan.fieldTimer);
+          scan.fieldTimer = 0;
+          return;
+        }
+        const fieldGap = scan.fieldBuffer ? now - scan.fieldLastAt : FIELD_SCAN_GAP_MS + 1;
+        if (fieldGap > FIELD_SCAN_GAP_MS) {
+          scan.fieldBuffer = "";
+          scan.fieldArmed = false;
+          scan.fieldStartedAt = now;
+        }
+        scan.fieldBuffer += key;
+        scan.fieldLastAt = now;
+        const fieldSteps = scan.fieldBuffer.length - 1;
+        if (fieldSteps >= 1 && (now - scan.fieldStartedAt) / fieldSteps <= FIELD_SCAN_GAP_MS) {
+          scan.fieldArmed = true;
+        }
+        if (scan.fieldTimer) window.clearTimeout(scan.fieldTimer);
+        scan.fieldTimer = 0;
+        if (scan.fieldArmed && scan.fieldBuffer.length >= 8) {
+          scan.fieldTimer = window.setTimeout(() => {
+            const current = scanRef.current;
+            if (!current.fieldArmed || current.fieldBuffer.length < 8) return;
+            const code = current.fieldBuffer;
+            current.fieldBuffer = "";
+            current.fieldArmed = false;
+            current.fieldTimer = 0;
+            current.ignoreEnterUntil = performance.now() + 400;
+            placeScannedProductRef.current(code);
+          }, FIELD_SCAN_IDLE_MS);
+        }
         return;
       }
 
@@ -1565,8 +1650,28 @@ export default function SalesStartPage({
                   SUB TOTAL:
                 </div>
                 <div className="bg-bg-gray-theme px-3 py-2 text-right font-display text-2xl font-bold text-text-primary">
-                  R$ {formatMoneyBr(subtotal)}
+                  R$ {formatMoneyBr(grossSubtotal)}
                 </div>
+                {itemsDiscount > 0 ? (
+                  <>
+                    <div className="bg-bg-gray-theme px-3 py-1 text-right text-sm font-semibold uppercase text-text-primary">
+                      DESCONTO:
+                    </div>
+                    <div className="bg-bg-gray-theme px-3 py-1 text-right text-lg font-bold text-success">
+                      - R$ {formatMoneyBr(itemsDiscount)}
+                    </div>
+                  </>
+                ) : null}
+                {itemsSurcharge > 0 ? (
+                  <>
+                    <div className="bg-bg-gray-theme px-3 py-1 text-right text-sm font-semibold uppercase text-text-primary">
+                      ACRÉSCIMO:
+                    </div>
+                    <div className="bg-bg-gray-theme px-3 py-1 text-right text-lg font-bold text-primary">
+                      + R$ {formatMoneyBr(itemsSurcharge)}
+                    </div>
+                  </>
+                ) : null}
                 {appliedCoupon && couponDiscount > 0 ? (
                   <>
                     <div className="bg-bg-gray-theme px-3 py-1 text-right text-sm font-semibold uppercase text-text-primary">
@@ -1891,8 +1996,20 @@ export default function SalesStartPage({
               <div className="rounded-xl border border-border-primary bg-bg-primary p-3 text-sm">
                 <div className="flex items-center justify-between">
                   <span className="text-text-secondary">Subtotal</span>
-                  <span className="font-semibold text-text-primary">R$ {formatMoneyBr(subtotal)}</span>
+                  <span className="font-semibold text-text-primary">R$ {formatMoneyBr(grossSubtotal)}</span>
                 </div>
+                {itemsDiscount > 0 ? (
+                  <div className="mt-1 flex items-center justify-between">
+                    <span className="text-text-secondary">Desconto</span>
+                    <span className="font-semibold text-success">- R$ {formatMoneyBr(itemsDiscount)}</span>
+                  </div>
+                ) : null}
+                {itemsSurcharge > 0 ? (
+                  <div className="mt-1 flex items-center justify-between">
+                    <span className="text-text-secondary">Acréscimo</span>
+                    <span className="font-semibold text-primary">+ R$ {formatMoneyBr(itemsSurcharge)}</span>
+                  </div>
+                ) : null}
                 {appliedCoupon && couponDiscount > 0 ? (
                   <div className="mt-1 flex items-center justify-between">
                     <span className="text-text-secondary">Cupom {appliedCoupon.code}</span>

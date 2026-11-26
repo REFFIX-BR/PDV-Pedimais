@@ -79,10 +79,10 @@ export const authService = {
     });
   },
 
-  async forgotPassword(cnpj: string, email: string, recaptchaToken?: string) {
+  async forgotPassword(email: string, recaptchaToken?: string) {
     const response = await apiRequest<ForgotPasswordResponse>(`${AUTH_API_URL}/forgot-password`, {
       method: "POST",
-      body: JSON.stringify({ cnpj, email, recaptchaToken }),
+      body: JSON.stringify({ email, recaptchaToken }),
       skipAuth: true,
     });
     return response.data;

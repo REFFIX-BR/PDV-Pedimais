@@ -107,11 +107,11 @@ export default function LoginPage({
       </LoadingButton>
 
       <div className="auth-quiet-links">
-        <a href="/site" target="_blank" rel="noopener noreferrer">
+        <a href="https://pdv.reffix.com.br" target="_blank" rel="noopener noreferrer">
           Conheça o sistema
         </a>
         <span aria-hidden="true">·</span>
-        <a href="/site/precos" target="_blank" rel="noopener noreferrer">
+        <a href="https://pdv.reffix.com.br/precos" target="_blank" rel="noopener noreferrer">
           Ver preços
         </a>
       </div>

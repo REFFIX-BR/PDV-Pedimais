@@ -83,15 +83,6 @@ public class AuthController(
     [HttpPost("forgot-password")]
     public async Task<IActionResult> ForgotPassword([FromBody] ForgotPasswordRequest request)
     {
-        if (!HorusSecurityStore.IsValidCnpj(request.Cnpj))
-        {
-            return BadRequest(new ApiResponse<object>
-            {
-                Success = false,
-                Message = "Informe um CNPJ válido."
-            });
-        }
-
         if (string.IsNullOrWhiteSpace(request.Email) || !request.Email.Contains('@'))
         {
             return BadRequest(new ApiResponse<object>
@@ -128,7 +119,7 @@ public class AuthController(
 
         var ip = GetClientIp();
         var userAgent = Request.Headers.UserAgent.ToString();
-        var resetRequest = securityStore.CreatePasswordResetToken(request.Cnpj, request.Email, ip, userAgent);
+        var resetRequest = securityStore.CreatePasswordResetToken(request.Email, ip, userAgent);
         if (!string.IsNullOrWhiteSpace(resetRequest.ResetToken) && resetRequest.ExpiresAt is not null)
         {
             var resetUrl = emailService.BuildPasswordResetUrl(resetRequest.ResetToken);

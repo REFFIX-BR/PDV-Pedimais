@@ -301,9 +301,8 @@ public class HorusSecurityStore(Connection connection, HorusSecurityOptions secu
         return Convert.ToInt32(command.ExecuteScalar()) > 0;
     }
 
-    public PasswordResetRequestResult CreatePasswordResetToken(string cnpj, string email, string ip, string userAgent)
+    public PasswordResetRequestResult CreatePasswordResetToken(string email, string ip, string userAgent)
     {
-        var normalizedCnpj = OnlyDigits(cnpj);
         var normalizedEmail = email.Trim().ToLowerInvariant();
         var now = DateTimeOffset.UtcNow;
         var expiresAt = now.AddMinutes(securityOptions.PasswordResetTokenMinutes);
@@ -322,12 +321,14 @@ public class HorusSecurityStore(Connection connection, HorusSecurityOptions secu
                 cleanup.ExecuteNonQuery();
             }
 
-            var user = FindUserForPasswordReset(db, transaction, normalizedCnpj, normalizedEmail);
+            var user = FindUserForPasswordReset(db, transaction, normalizedEmail);
             if (user is null)
             {
                 transaction.Commit();
                 return PasswordResetRequestResult.Create();
             }
+
+            var companyCnpj = FindCompanyCnpj(db, transaction, user.CompanyId);
 
             using (var deleteTokens = new SqlCommand(
                        """
@@ -362,7 +363,7 @@ public class HorusSecurityStore(Connection connection, HorusSecurityOptions secu
                 insert.Parameters.AddWithValue("@Id", $"prt-{Guid.NewGuid():N}");
                 insert.Parameters.AddWithValue("@UserId", user.Id);
                 insert.Parameters.AddWithValue("@Email", user.Email);
-                insert.Parameters.AddWithValue("@Cnpj", normalizedCnpj);
+                insert.Parameters.AddWithValue("@Cnpj", companyCnpj);
                 insert.Parameters.AddWithValue("@TokenHash", tokenHash);
                 insert.Parameters.AddWithValue("@CreatedAt", now);
                 insert.Parameters.AddWithValue("@RequestedAt", now);
@@ -831,20 +832,19 @@ public class HorusSecurityStore(Connection connection, HorusSecurityOptions secu
     private static SecurityUserRecord? FindUserForPasswordReset(
         SqlConnection db,
         SqlTransaction transaction,
-        string cnpj,
         string email)
     {
         using var command = new SqlCommand(
             """
             SELECT Id, CompanyId, Cpf, Name, Email, Phone, Role, Status, CreatedAt, LastLoginAt, PasswordHash, MustChangePassword
             FROM Usuarios
-            WHERE REPLACE(REPLACE(REPLACE(REPLACE(Cpf, '.', ''), '/', ''), '-', ''), ' ', '') = @Cnpj
-              AND Email = @Email
-              AND Status = 'ativo';
+            WHERE LOWER(Email) = @Email
+              AND Status = 'ativo'
+            ORDER BY CreatedAt
+            LIMIT 1;
             """,
             db,
             transaction);
-        command.Parameters.AddWithValue("@Cnpj", cnpj);
         command.Parameters.AddWithValue("@Email", email);
         using var reader = command.ExecuteReader();
         return reader.Read() ? ReadUser(reader) : null;

@@ -170,19 +170,72 @@ public class RelatorioAB(Connection connection)
     {
         var startDate = GetDate(filters, "startDate") ?? DateTimeOffset.Now.AddDays(-30).Date;
         var endDate = (GetDate(filters, "endDate") ?? DateTimeOffset.Now.Date).AddDays(1);
-        var rows = (await ListarCaixasAsync(companyId))
+        var paymentMethods = GetStringList(filters, "paymentMethod")
+            .Where(item => item != "all")
+            .Select(NormalizePaymentFilter)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        var sessions = (await ListarCaixasAsync(companyId))
             .Where(item => item.OpenedAt >= startDate && item.OpenedAt < endDate)
-            .Select(item => Row(
-                ("abertura", BrazilTime.ToBrazil(item.OpenedAt).ToString("yyyy-MM-dd HH:mm:ss")),
-                ("fechamento", item.ClosedAt is null ? "-" : BrazilTime.ToBrazil(item.ClosedAt.Value).ToString("yyyy-MM-dd HH:mm:ss")),
-                ("operador", item.OperatorName),
-                ("valorAbertura", FormatMoney(item.OpeningAmount)),
-                ("valorFechamento", FormatMoney(item.ClosingAmount)),
-                ("status", item.ClosedAt is null ? "Aberto" : "Fechado")))
+            .OrderByDescending(item => item.OpenedAt)
+            .ToList();
+
+        var sales = (await ListarVendasAsync(companyId))
+            .Where(item => !string.Equals(item.Status, "Estornada", StringComparison.OrdinalIgnoreCase))
+            .GroupBy(item => item.SaleNumber)
+            .Select(group => group.First())
+            .ToList();
+
+        var rows = sessions
+            .Select(session =>
+            {
+                var sessionSales = sales
+                    .Where(sale =>
+                        string.Equals(sale.OperatorName, session.OperatorName, StringComparison.OrdinalIgnoreCase)
+                        && sale.SaleDate >= session.OpenedAt
+                        && (session.ClosedAt is null || sale.SaleDate <= session.ClosedAt.Value))
+                    .Where(sale =>
+                        paymentMethods.Count == 0
+                        || paymentMethods.Contains(NormalizePaymentFilter(sale.PaymentType)))
+                    .ToList();
+
+                decimal SumByPayment(string paymentKey) => sessionSales
+                    .Where(sale => NormalizePaymentFilter(sale.PaymentType) == paymentKey)
+                    .Sum(sale => sale.TotalAmount);
+
+                var total = sessionSales.Sum(sale => sale.TotalAmount);
+                return Row(
+                    ("operador", string.IsNullOrWhiteSpace(session.OperatorName) ? "-" : session.OperatorName),
+                    ("abertura", BrazilTime.ToBrazil(session.OpenedAt).ToString("yyyy-MM-dd HH:mm:ss")),
+                    ("fechamento", session.ClosedAt is null
+                        ? "-"
+                        : BrazilTime.ToBrazil(session.ClosedAt.Value).ToString("yyyy-MM-dd HH:mm:ss")),
+                    ("status", session.ClosedAt is null ? "Aberto" : "Fechado"),
+                    ("vendas", sessionSales.Count),
+                    ("faturamento", FormatMoney(total)),
+                    ("dinheiro", FormatMoney(SumByPayment("cash"))),
+                    ("pix", FormatMoney(SumByPayment("pix"))),
+                    ("debito", FormatMoney(SumByPayment("debit"))),
+                    ("credito", FormatMoney(SumByPayment("credit"))),
+                    ("valorAbertura", FormatMoney(session.OpeningAmount)),
+                    ("valorFechamento", session.ClosedAt is null ? "-" : FormatMoney(session.ClosingAmount)));
+            })
             .ToList();
 
         return Result(
-            Columns(("abertura", "Abertura"), ("fechamento", "Fechamento"), ("operador", "Operador"), ("valorAbertura", "Valor abertura"), ("valorFechamento", "Valor fechamento"), ("status", "Status")),
+            Columns(
+                ("operador", "Caixa / Operador"),
+                ("abertura", "Abertura"),
+                ("fechamento", "Fechamento"),
+                ("status", "Status"),
+                ("vendas", "Vendas"),
+                ("faturamento", "Faturamento"),
+                ("dinheiro", "Dinheiro"),
+                ("pix", "PIX"),
+                ("debito", "Débito"),
+                ("credito", "Crédito"),
+                ("valorAbertura", "Valor abertura"),
+                ("valorFechamento", "Valor fechamento")),
             rows);
     }
 
@@ -190,7 +243,7 @@ public class RelatorioAB(Connection connection)
     {
         const string sql = """
             SELECT v.SaleNumber, v.CustomerName, v.CustomerCpf, v.PaymentType, v.TotalAmount, v.RefundedAmount, v.Status, v.SaleDate,
-                   i.ProductCode, i.ProductName, i.Quantity, i.ReturnedQuantity, i.UnitPrice, i.ItemTotal
+                   v.OperatorName, i.ProductCode, i.ProductName, i.Quantity, i.ReturnedQuantity, i.UnitPrice, i.ItemTotal
             FROM Vendas v
             LEFT JOIN VendaItens i ON i.VendaId = v.Id
             WHERE v.CompanyId = @CompanyId
@@ -219,6 +272,7 @@ public class RelatorioAB(Connection connection)
                 NormalizePaymentType(ReadString(reader, "PaymentType")),
                 netSale < 0 ? 0 : netSale,
                 reader.GetDateTimeOffset(reader.GetOrdinal("SaleDate")),
+                ReadString(reader, "OperatorName"),
                 ReadString(reader, "ProductCode"),
                 ReadString(reader, "ProductName"),
                 remaining,
@@ -445,6 +499,7 @@ public class RelatorioAB(Connection connection)
         string PaymentType,
         decimal TotalAmount,
         DateTimeOffset SaleDate,
+        string OperatorName,
         string ProductCode,
         string ProductName,
         decimal Quantity,

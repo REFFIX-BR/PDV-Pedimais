@@ -154,7 +154,11 @@ export default function HomePage({ role = "", onNavigate, onOpenSalesInNewTab }:
         description="Visão geral da operação do PDV-Pedimais em tempo real."
       />
 
-      <LowStockBanner items={lowStock} onOpen={() => onNavigate?.("cadastro-produto")} />
+      <LowStockBanner
+        items={lowStock.items}
+        total={lowStock.total}
+        onOpen={() => onNavigate?.("cadastro-produto")}
+      />
 
       <section data-tour="home-indicadores" className="grid grid-cols-2 gap-3 xl:grid-cols-4">
         {cards.map((card) => (

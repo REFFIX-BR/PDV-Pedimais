@@ -150,7 +150,8 @@ export const reportCatalog: ReportDefinition[] = [
   {
     id: "desempenho-caixa",
     title: "Desempenho de Caixa",
-    description: "Analisa abertura, fechamento e variação por operador de caixa.",
+    description:
+      "Mostra qual caixa/operador vendeu no período: vendas, faturamento e formas de pagamento por sessão.",
     icon: BarChart3,
     filters: [
       ...periodFilters,

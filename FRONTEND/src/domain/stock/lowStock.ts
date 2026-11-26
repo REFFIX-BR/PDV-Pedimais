@@ -1,4 +1,5 @@
 export const LOW_STOCK_LIMIT = 5;
+export const LOW_STOCK_PREVIEW_LIMIT = 20;
 
 export type LowStockItem = {
   id: string;
@@ -6,6 +7,11 @@ export type LowStockItem = {
   code: string;
   unit: string;
   quantity: number;
+};
+
+export type LowStockSummary = {
+  items: LowStockItem[];
+  total: number;
 };
 
 export function parseStockQuantity(value: string) {
@@ -30,6 +36,36 @@ export function stockStatusLabel(quantity: number) {
   return quantity <= 0 ? "Sem estoque" : "Estoque baixo";
 }
 
+export function summarizeLowStock(
+  products: Array<{
+    id: string;
+    productName: string;
+    productCode: string;
+    productUnit?: string;
+    productQnt?: string;
+  }>,
+  limit = LOW_STOCK_PREVIEW_LIMIT,
+): LowStockSummary {
+  const low: LowStockItem[] = [];
+  for (const product of products) {
+    const quantity = parseStockQuantity(product.productQnt || "0");
+    if (!isLowStock(quantity)) continue;
+    low.push({
+      id: product.id,
+      name: product.productName,
+      code: product.productCode,
+      unit: product.productUnit || "un",
+      quantity,
+    });
+  }
+  low.sort((left, right) => left.quantity - right.quantity || left.name.localeCompare(right.name, "pt-BR"));
+  const safeLimit = Math.max(0, limit);
+  return {
+    items: low.slice(0, safeLimit),
+    total: low.length,
+  };
+}
+
 export function collectLowStock(
   products: Array<{
     id: string;
@@ -39,16 +75,7 @@ export function collectLowStock(
     productQnt?: string;
   }>,
 ) {
-  return products
-    .map((product) => ({
-      id: product.id,
-      name: product.productName,
-      code: product.productCode,
-      unit: product.productUnit || "un",
-      quantity: parseStockQuantity(product.productQnt || "0"),
-    }))
-    .filter((product) => isLowStock(product.quantity))
-    .sort((left, right) => left.quantity - right.quantity || left.name.localeCompare(right.name, "pt-BR"));
+  return summarizeLowStock(products, Number.POSITIVE_INFINITY).items;
 }
 
 export function notifyStockChanged() {

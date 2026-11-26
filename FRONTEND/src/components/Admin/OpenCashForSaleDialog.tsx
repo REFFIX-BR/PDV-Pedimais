@@ -22,25 +22,23 @@ export default function OpenCashForSaleDialog({
   onClose,
   onOpened,
 }: OpenCashForSaleDialogProps) {
-  const [needsClose, setNeedsClose] = useState(Boolean(status.currentSession));
-  const [closingAmount, setClosingAmount] = useState(
-    status.currentSession?.expectedCash || status.currentSession?.openingAmount || "0,00",
+  const needsClose = Boolean(status.currentSession);
+  const [amount, setAmount] = useState(
+    status.currentSession?.expectedCash ||
+      status.currentSession?.openingAmount ||
+      "0,00",
   );
-  const [openingAmount, setOpeningAmount] = useState("0,00");
   const [saving, setSaving] = useState(false);
 
   const submit = async () => {
     setSaving(true);
     try {
+      const value = amount || "0,00";
       if (needsClose) {
-        await cashRegisterService.close(
-          closingAmount || "0,00",
-          "Fechamento para abrir o caixa do dia.",
-        );
-        setNeedsClose(false);
+        await cashRegisterService.close(value, "Fechamento para abrir o caixa do dia.");
       }
 
-      const next = await cashRegisterService.open(openingAmount || "0,00");
+      const next = await cashRegisterService.open(value);
       if (!next?.canSell) {
         Toast.error(next?.blockReason || "O caixa não liberou a venda.");
         return;
@@ -65,35 +63,19 @@ export default function OpenCashForSaleDialog({
         <h2 className="text-xl font-bold text-text-primary">Abrir o caixa</h2>
         <p className="mt-2 text-sm text-text-secondary">
           {needsClose
-            ? status.blockReason || "Feche o caixa anterior e informe o valor para abrir o de hoje."
+            ? status.blockReason || "Feche o caixa anterior e informe o valor da gaveta para abrir o de hoje."
             : "Informe o valor que está na gaveta. A frente de caixa abre em seguida."}
         </p>
 
-        {needsClose ? (
-          <label className="mt-4 block">
-            <span className="mb-1.5 block text-sm text-text-secondary">Valor contado na gaveta</span>
-            <input
-              value={closingAmount}
-              inputMode="numeric"
-              onChange={(event) => setClosingAmount(maskMoneyBr(event.target.value))}
-              className="input-field w-full"
-              placeholder="0,00"
-              autoFocus
-            />
-          </label>
-        ) : null}
-
         <label className="mt-4 block">
-          <span className="mb-1.5 block text-sm text-text-secondary">
-            {needsClose ? "Valor inicial de hoje" : "Valor inicial"}
-          </span>
+          <span className="mb-1.5 block text-sm text-text-secondary">Valor do caixa</span>
           <input
-            value={openingAmount}
+            value={amount}
             inputMode="numeric"
-            onChange={(event) => setOpeningAmount(maskMoneyBr(event.target.value))}
+            onChange={(event) => setAmount(maskMoneyBr(event.target.value))}
             className="input-field w-full"
             placeholder="0,00"
-            autoFocus={!needsClose}
+            autoFocus
           />
         </label>
 

@@ -453,13 +453,11 @@ export default function App() {
   };
 
   const handleForgotPassword = async (
-    cnpj: string,
     email: string,
     recaptchaToken?: string,
   ) => {
     try {
       const data = await authService.forgotPassword(
-        cnpj.trim(),
         email.trim(),
         recaptchaToken,
       );
