@@ -49,7 +49,8 @@ public class HistoricoVendasAB(Connection connection)
         {
             var saleNumber = await NextSaleNumberAsync(db, transaction, companyId);
             var now = DateTimeOffset.Now;
-            var saleId = $"sale-{saleNumber}";
+            // O número da venda é por empresa; o Id precisa ser globalmente único entre tenants.
+            var saleId = $"sale-{companyId}-{saleNumber}";
             var customerName = string.IsNullOrWhiteSpace(request.CustomerName) ? "Consumidor" : request.CustomerName.Trim();
             var customerCpf = string.IsNullOrWhiteSpace(request.CustomerCpf) ? "-" : request.CustomerCpf.Trim();
             var paymentType = string.IsNullOrWhiteSpace(request.PaymentType) ? "-" : request.PaymentType.Trim();
