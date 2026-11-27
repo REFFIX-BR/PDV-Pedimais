@@ -185,8 +185,9 @@ export default function ScaleSettingsCard() {
           <div>
             <p className="text-base font-semibold text-text-primary">Balança Toledo Prix</p>
             <p className="mt-1 text-sm text-text-secondary">
-              Desativada por padrão. Só interpreta etiquetas EAN-13 quando você ativar. A sync com o MGV
-              nesta versão é por arquivo <strong>Itensmgv.txt</strong> (sem inventar Web Service).
+              Lê etiquetas Prix (ex.: 2 + PLU + valor) e lança o peso no cupom sem digitar gramas.
+              Layout padrão da padaria: prefixo 2, PLU 6 dígitos, valor em centavos. Sync com o MGV
+              nesta versão é por arquivo Itensmgv.txt.
             </p>
           </div>
         </div>

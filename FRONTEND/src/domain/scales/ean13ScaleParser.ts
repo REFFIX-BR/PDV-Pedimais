@@ -33,9 +33,12 @@ export type ScaleEanParseFail = {
 
 export type ScaleEanParseResult = ScaleEanParseOk | ScaleEanParseFail;
 
-/** Layout típico da padaria no sistema legado (prefixo 2, PLU 6, valor em centavos). */
+/**
+ * Layout confirmado na etiqueta Prix da padaria:
+ * 2 + PLU(6) + valor em centavos(5) + DV — ex.: 2000002038276 = PLU 2, R$ 38,27.
+ */
 export const DEFAULT_SCALE_EAN_CONFIG: ScaleEanConfig = {
-  enabled: false,
+  enabled: true,
   prefix: "2",
   pluDigits: 6,
   payloadDigits: 5,
@@ -54,7 +57,8 @@ export function normalizeScaleEanConfig(
     : DEFAULT_SCALE_EAN_CONFIG.payloadDigits;
   const payloadMode = partial?.payloadMode === "weight" ? "weight" : "value";
   return {
-    enabled: Boolean(partial?.enabled),
+    // Sem chave explícita, mantém ligado (etiqueta Prix no caixa).
+    enabled: partial?.enabled ?? DEFAULT_SCALE_EAN_CONFIG.enabled,
     prefix,
     pluDigits,
     payloadDigits,

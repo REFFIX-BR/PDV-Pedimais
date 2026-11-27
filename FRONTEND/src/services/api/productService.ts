@@ -53,6 +53,18 @@ export function reduceCachedProductStock(productCode: string, quantity: number) 
   );
 }
 
+function upsertCachedProduct(row: ProductDto) {
+  const items = readJsonCache<ProductDto[]>("products") ?? [];
+  const index = items.findIndex((item) => item.id === row.id || item.productCode === row.productCode);
+  if (index >= 0) {
+    const next = items.slice();
+    next[index] = row;
+    writeJsonCache("products", next);
+    return;
+  }
+  writeJsonCache("products", [...items, row]);
+}
+
 function companyId() {
   return getStoredAuthUser()?.companyId || "";
 }
@@ -104,6 +116,10 @@ export const productService = {
       method: "POST",
       body: JSON.stringify(payload),
     });
+    if (response.data) {
+      upsertCachedProduct(response.data);
+      if (hasLocalDatabase()) await saveLocalProducts(companyId(), [response.data], false);
+    }
     return response.data;
   },
   async update(id: string, payload: ProductPayload) {
@@ -112,11 +128,15 @@ export const productService = {
         method: "PUT",
         body: JSON.stringify(payload),
       });
-      if (hasLocalDatabase() && response.data) await saveLocalProducts(companyId(), [response.data], false);
+      if (response.data) {
+        upsertCachedProduct(response.data);
+        if (hasLocalDatabase()) await saveLocalProducts(companyId(), [response.data], false);
+      }
       return response.data;
     } catch (error) {
       if (!(error instanceof TransportError) || !hasLocalDatabase()) throw error;
       const row: ProductDto = { id, ...payload };
+      upsertCachedProduct(row);
       await saveLocalProducts(companyId(), [row], false);
       await enqueueOutbox({
         url: `${PRODUTO_API_URL}/${id}`,
@@ -128,5 +148,10 @@ export const productService = {
   },
   async remove(id: string) {
     await apiRequest<object>(`${PRODUTO_API_URL}/${id}`, { method: "DELETE" });
+    const items = readJsonCache<ProductDto[]>("products");
+    if (items) writeJsonCache(
+      "products",
+      items.filter((item) => item.id !== id),
+    );
   },
 };

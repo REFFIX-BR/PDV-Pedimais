@@ -67,12 +67,41 @@ type Product = {
 };
 
 const ML_PER_LIQUID_UNIT = 1000;
-const SCAN_GAP_MS = 100;
+const SCAN_GAP_MS = 160;
 const MIN_SCAN_LENGTH = 3;
-const FIELD_SCAN_GAP_MS = 70;
-const FIELD_SCAN_IDLE_MS = 90;
+/** Leitores USB lentos: gap curto resetava o EAN no meio e só sobrava o PLU. */
+const FIELD_SCAN_GAP_MS = 400;
+const FIELD_SCAN_IDLE_MS = 180;
+const SCALE_LABEL_GAP_MS = 600;
+/** Etiqueta Prix (2+PLU+valor+DV) precisa dos 13 dígitos; bipar cedo só pegava o PLU. */
+const SCALE_EAN_LENGTH = 13;
 const DROPDOWN_LIMIT = 4;
 const PICKER_LIMIT = 40;
+
+function fieldScanCommitLength(buffer: string) {
+  if (buffer.startsWith("2")) return SCALE_EAN_LENGTH;
+  return 8;
+}
+
+function digitsOnly(raw: string) {
+  return raw.replace(/\D/g, "");
+}
+
+/** Aceita EAN puro ou com espaços/lixo do leitor; pega o primeiro bloco 2XXXXXXXXXXXX. */
+function extractScaleLabelDigits(raw: string) {
+  const digits = digitsOnly(raw);
+  if (digits.length === SCALE_EAN_LENGTH && digits.startsWith("2")) return digits;
+  const match = digits.match(/2\d{12}/);
+  return match?.[0] ?? "";
+}
+
+function resolveScaleScanCode(...candidates: string[]) {
+  for (const candidate of candidates) {
+    const scale = extractScaleLabelDigits(candidate);
+    if (scale) return scale;
+  }
+  return "";
+}
 
 function searchProducts(products: Product[], term: string) {
   const normalized = term.trim().toLowerCase();
@@ -298,6 +327,7 @@ export default function SalesStartPage({
     ignoreEnterUntil: 0,
   });
   const placeScannedProductRef = useRef<(code: string) => void>(() => undefined);
+  const productSearchRef = useRef("");
 
   const [savedSale] = useState(() =>
     readFormDraft<{
@@ -513,12 +543,25 @@ export default function SalesStartPage({
   }, [cashStatus]);
 
   useEffect(() => {
-    const refresh = () => {
+    const refreshProducts = () => {
       void loadProducts().catch(() => undefined);
+    };
+    const refreshAll = () => {
+      refreshProducts();
       void loadCashStatus().catch(() => undefined);
     };
-    window.addEventListener(OUTBOX_SENT_EVENT, refresh);
-    return () => window.removeEventListener(OUTBOX_SENT_EVENT, refresh);
+    const onStorage = (event: StorageEvent) => {
+      // Cadastro/estoque em outra aba (ex.: PDV standalone) atualiza a frente sem reabrir caixa.
+      if (event.key === "horuspdv.stockTick") refreshProducts();
+    };
+    window.addEventListener(OUTBOX_SENT_EVENT, refreshAll);
+    window.addEventListener("horuspdv-stock-change", refreshProducts);
+    window.addEventListener("storage", onStorage);
+    return () => {
+      window.removeEventListener(OUTBOX_SENT_EVENT, refreshAll);
+      window.removeEventListener("horuspdv-stock-change", refreshProducts);
+      window.removeEventListener("storage", onStorage);
+    };
   }, [loadCashStatus, loadProducts]);
 
   useEffect(() => {
@@ -692,6 +735,12 @@ export default function SalesStartPage({
   const confirmProductSearch = () => {
     const term = productSearch.trim();
     if (!term) return;
+    // Etiqueta de balança: ir direto ao parser (PLU + valor), sem exigir match do EAN inteiro no cadastro.
+    const scaleFromTerm = resolveScaleScanCode(term, scanRef.current.fieldBuffer);
+    if (scaleFromTerm) {
+      placeScannedProduct(scaleFromTerm);
+      return;
+    }
     const scanned = findScannedProduct(products, term);
     if (scanned === "ambiguous") {
       Toast.error("Mais de um produto usa esse código.");
@@ -719,6 +768,11 @@ export default function SalesStartPage({
       event.preventDefault();
       event.stopPropagation();
       const term = productSearch.trim();
+      const scaleFromTerm = resolveScaleScanCode(term, scanRef.current.fieldBuffer);
+      if (scaleFromTerm) {
+        placeScannedProduct(scaleFromTerm);
+        return;
+      }
       const scanned = findScannedProduct(products, term);
       if (scanned && scanned !== "ambiguous") {
         placeScannedProduct(term);
@@ -816,9 +870,18 @@ export default function SalesStartPage({
 
   const placeScannedProduct = (code: string) => {
     const scan = scanRef.current;
-    const eanConfig = normalizeScaleEanConfig(scalePrefs);
-    if (looksLikeScaleEan(code, eanConfig)) {
-      const parsed = parseScaleEan13(code, eanConfig);
+    // Etiqueta Prix (ex.: 2000002038276 → PLU 2, total R$ 38,27 → kg automático).
+    // Bip da etiqueta sempre tenta o parser local (não depende de deploy da API).
+    const eanConfig = normalizeScaleEanConfig({
+      ...scalePrefs,
+      enabled: true,
+    });
+    const scaleDigits = extractScaleLabelDigits(code);
+    const maybeScaleLabel =
+      scaleDigits.length === SCALE_EAN_LENGTH &&
+      scaleDigits.startsWith(eanConfig.prefix || "2");
+    if (maybeScaleLabel && looksLikeScaleEan(scaleDigits, eanConfig)) {
+      const parsed = parseScaleEan13(scaleDigits, eanConfig);
       if (!parsed.ok) {
         setProductSearch(scan.searchBefore);
         setQuantityInput(scan.quantityBefore);
@@ -839,14 +902,16 @@ export default function SalesStartPage({
         setProductSearch(scan.searchBefore);
         setQuantityInput(scan.quantityBefore);
         setShowProductOptions(false);
-        Toast.error(`PLU ${parsed.pluNormalized} sem produto no PDV. Vincule em Configurações.`);
+        Toast.error(
+          `PLU ${parsed.pluNormalized} sem produto no PDV. Cadastre o código ${parsed.plu} (ex.: Pão francês) ou vincule em Configurações → Balança.`,
+        );
         return;
       }
       if (scaleProduct.unit !== "kg") {
         setProductSearch(scan.searchBefore);
         setQuantityInput(scan.quantityBefore);
         setShowProductOptions(false);
-        Toast.error(`${scaleProduct.name} não está cadastrado em kg para etiqueta de balança.`);
+        Toast.error(`${scaleProduct.name} precisa estar em kg para etiqueta de balança.`);
         return;
       }
       const measured = quantityFromScaleLabel(parsed, scaleProduct.salePrice);
@@ -901,7 +966,7 @@ export default function SalesStartPage({
       setHighlightedProductIndex(0);
       setQuantityInput("1");
       Toast.success(
-        `${scaleProduct.name}: ${formatMeasure(amount, "kg")} pela etiqueta.`,
+        `${scaleProduct.name}: ${formatMeasure(amount, "kg")} · R$ ${formatMoneyBr(amount * scaleProduct.salePrice)}`,
       );
       window.setTimeout(() => {
         const input = productInputRef.current;
@@ -987,6 +1052,7 @@ export default function SalesStartPage({
   };
 
   placeScannedProductRef.current = placeScannedProduct;
+  productSearchRef.current = productSearch;
 
   const removeItem = (id: string) => {
     setCart((current) => current.filter((item) => item.id !== id));
@@ -1264,27 +1330,39 @@ export default function SalesStartPage({
         scan.armed = false;
         return;
       }
-      if (target === productInputRef.current) {
+      // Produto OU peso: o bipe da etiqueta não pode virar gramas no PESO (G).
+      const onProductOrQty =
+        target === productInputRef.current || target === qtyInputRef.current;
+      if (onProductOrQty) {
         if ((key === "Enter" || key === "Tab") && now < scan.ignoreEnterUntil) {
           event.preventDefault();
           event.stopPropagation();
           return;
         }
         if (key === "Enter" || key === "Tab") {
-          if (scan.fieldArmed && scan.fieldBuffer.length >= 8) {
+          const scaleCode = resolveScaleScanCode(
+            scan.fieldBuffer,
+            productInputRef.current?.value || "",
+            productSearchRef.current,
+            qtyInputRef.current?.value || "",
+          );
+          const readyLen = fieldScanCommitLength(scan.fieldBuffer);
+          const bufferReady = scan.fieldArmed && scan.fieldBuffer.length >= readyLen;
+          if (scaleCode || bufferReady) {
             event.preventDefault();
             event.stopPropagation();
-            const code = scan.fieldBuffer;
+            const code = scaleCode || scan.fieldBuffer;
             scan.fieldBuffer = "";
             scan.fieldArmed = false;
             if (scan.fieldTimer) window.clearTimeout(scan.fieldTimer);
             scan.fieldTimer = 0;
             scan.ignoreEnterUntil = now + 400;
             placeScannedProductRef.current(code);
-          } else {
-            scan.fieldBuffer = "";
-            scan.fieldArmed = false;
+            return;
           }
+          scan.fieldBuffer = "";
+          scan.fieldArmed = false;
+          // Peso: deixa o Enter normal (adicionar item). Produto: cai no onKeyDown do input.
           return;
         }
         if (key.length !== 1 || !/\d/.test(key)) {
@@ -1294,8 +1372,10 @@ export default function SalesStartPage({
           scan.fieldTimer = 0;
           return;
         }
-        const fieldGap = scan.fieldBuffer ? now - scan.fieldLastAt : FIELD_SCAN_GAP_MS + 1;
-        if (fieldGap > FIELD_SCAN_GAP_MS) {
+        const buildingScale = scan.fieldBuffer.startsWith("2") || key === "2";
+        const gapLimit = buildingScale || scan.fieldBuffer === "" ? SCALE_LABEL_GAP_MS : FIELD_SCAN_GAP_MS;
+        const fieldGap = scan.fieldBuffer ? now - scan.fieldLastAt : gapLimit + 1;
+        if (fieldGap > gapLimit) {
           scan.fieldBuffer = "";
           scan.fieldArmed = false;
           scan.fieldStartedAt = now;
@@ -1303,21 +1383,39 @@ export default function SalesStartPage({
         scan.fieldBuffer += key;
         scan.fieldLastAt = now;
         const fieldSteps = scan.fieldBuffer.length - 1;
-        if (fieldSteps >= 1 && (now - scan.fieldStartedAt) / fieldSteps <= FIELD_SCAN_GAP_MS) {
+        if (fieldSteps >= 1 && (now - scan.fieldStartedAt) / fieldSteps <= SCALE_LABEL_GAP_MS) {
           scan.fieldArmed = true;
+        }
+        // Etiqueta 2… : captura no buffer e não deixa digitar no PESO/produto controlado.
+        if (scan.fieldBuffer.startsWith("2") && scan.fieldBuffer.length >= 2) {
+          event.preventDefault();
+          event.stopPropagation();
+          setProductSearch(scan.fieldBuffer);
+          productSearchRef.current = scan.fieldBuffer;
+          setSelectedProductId("");
+          setShowProductOptions(false);
+          if (target === qtyInputRef.current) {
+            productInputRef.current?.focus();
+          }
         }
         if (scan.fieldTimer) window.clearTimeout(scan.fieldTimer);
         scan.fieldTimer = 0;
-        if (scan.fieldArmed && scan.fieldBuffer.length >= 8) {
+        const readyLen = fieldScanCommitLength(scan.fieldBuffer);
+        if (scan.fieldBuffer.startsWith("2") && scan.fieldBuffer.length >= readyLen) {
           scan.fieldTimer = window.setTimeout(() => {
             const current = scanRef.current;
-            if (!current.fieldArmed || current.fieldBuffer.length < 8) return;
-            const code = current.fieldBuffer;
+            const code = resolveScaleScanCode(
+              current.fieldBuffer,
+              productInputRef.current?.value || "",
+              productSearchRef.current,
+            );
+            if (!code && current.fieldBuffer.length < SCALE_EAN_LENGTH) return;
+            const commit = code || current.fieldBuffer;
             current.fieldBuffer = "";
             current.fieldArmed = false;
             current.fieldTimer = 0;
             current.ignoreEnterUntil = performance.now() + 400;
-            placeScannedProductRef.current(code);
+            placeScannedProductRef.current(commit);
           }, FIELD_SCAN_IDLE_MS);
         }
         return;
@@ -1530,6 +1628,13 @@ export default function SalesStartPage({
                   value={productSearch}
                   onChange={(event) => updateProductSearch(event.target.value)}
                   onKeyDown={handleProductSearchKeyDown}
+                  onPaste={(event) => {
+                    const pasted = event.clipboardData.getData("text") || "";
+                    const scaleCode = resolveScaleScanCode(pasted);
+                    if (!scaleCode) return;
+                    event.preventDefault();
+                    placeScannedProduct(scaleCode);
+                  }}
                   className="input-field h-10 w-full pl-9 text-sm"
                   autoComplete="off"
                 />

@@ -31,7 +31,7 @@ public class ScaleAB(Connection connection)
         return new ScaleConfigAD
         {
             CompanyId = companyId,
-            Enabled = false,
+            Enabled = true,
             Adapter = "file",
             Prefix = "2",
             PluDigits = 6,

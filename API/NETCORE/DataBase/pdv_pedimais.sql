@@ -331,7 +331,7 @@ ALTER TABLE caixasessoes ADD COLUMN IF NOT EXISTS terminalcode varchar(20) NOT N
 
 CREATE TABLE IF NOT EXISTS scaleconfigs (
     companyid varchar(40) PRIMARY KEY,
-    enabled boolean NOT NULL DEFAULT false,
+    enabled boolean NOT NULL DEFAULT true,
     adapter varchar(20) NOT NULL DEFAULT 'file',
     prefix varchar(1) NOT NULL DEFAULT '2',
     pludigits int NOT NULL DEFAULT 6,

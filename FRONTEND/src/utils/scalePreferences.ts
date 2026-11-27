@@ -9,7 +9,7 @@ import {
   type ScaleEanConfig,
 } from "@/domain/scales/ean13ScaleParser";
 
-const STORAGE_KEY = "horuspdv.scaleEanConfig";
+const STORAGE_KEY = "horuspdv.scaleEanConfig.v2";
 
 export type ScalePreferences = ScaleEanConfig & {
   departmentDefault: number;

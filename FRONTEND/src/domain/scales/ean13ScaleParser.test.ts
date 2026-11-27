@@ -28,7 +28,23 @@ describe("ean13ScaleParser", () => {
 
   it("desativado não parece etiqueta de balança", () => {
     const cfg = normalizeScaleEanConfig({ ...DEFAULT_SCALE_EAN_CONFIG, enabled: false });
-    assert.equal(looksLikeScaleEan("2000001001188", cfg), false);
+    assert.equal(looksLikeScaleEan("2000002038276", cfg), false);
+  });
+
+  it("lê a etiqueta real do pão francês (valor → kg)", () => {
+    const cfg = normalizeScaleEanConfig({
+      enabled: true,
+      prefix: "2",
+      pluDigits: 6,
+      payloadDigits: 5,
+      payloadMode: "value",
+    });
+    const parsed = parseScaleEan13("2000002038276", cfg);
+    assert.equal(parsed.ok, true);
+    if (!parsed.ok) return;
+    assert.equal(parsed.pluNormalized, "2");
+    assert.equal(parsed.valueCents, 3827);
+    assert.equal(quantityFromScaleLabel(parsed, 17.9).quantityKg, 2.138);
   });
 
   it("interpreta layout 2+6+5 valor (legado padaria)", () => {
