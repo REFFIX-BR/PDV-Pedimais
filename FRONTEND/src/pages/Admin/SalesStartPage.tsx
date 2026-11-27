@@ -7,6 +7,7 @@
 import { Image as ImageIcon, Printer, Search, Trash2, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import OpenCashForSaleDialog from "@/components/Admin/OpenCashForSaleDialog";
+import CloseCashForSaleDialog from "@/components/Admin/CloseCashForSaleDialog";
 import AppVersionLabel from "@/components/Desktop/AppVersionLabel";
 import LowStockBanner from "@/components/Stock/LowStockBanner";
 import LowStockBell from "@/components/Stock/LowStockBell";
@@ -318,6 +319,7 @@ export default function SalesStartPage({
   const [company, setCompany] = useState<CompanyDto | null>(null);
   const [cashStatus, setCashStatus] = useState<CashRegisterStatusDto | null>(null);
   const [askCash, setAskCash] = useState(false);
+  const [closeCashOpen, setCloseCashOpen] = useState(false);
   const dismissedCashPrompt = useRef(false);
   const [selectedProductId, setSelectedProductId] = useState(() => savedSale?.selectedProductId ?? "");
   const [showProductOptions, setShowProductOptions] = useState(false);
@@ -1242,7 +1244,16 @@ export default function SalesStartPage({
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
       if (event.repeat || event.ctrlKey || event.altKey || event.metaKey) return;
       if (event.key === "Shift") return;
-      if (checkoutOpen || couponOpen || lineAdjustment || receiptPreview || sessionSalesOpen) return;
+      if (
+        checkoutOpen ||
+        couponOpen ||
+        lineAdjustment ||
+        receiptPreview ||
+        sessionSalesOpen ||
+        closeCashOpen
+      ) {
+        return;
+      }
 
       const scan = scanRef.current;
       const now = performance.now();
@@ -1361,7 +1372,7 @@ export default function SalesStartPage({
 
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [checkoutOpen, couponOpen, lineAdjustment, productSearch, quantityInput, receiptPreview, sessionSalesOpen]);
+  }, [checkoutOpen, couponOpen, lineAdjustment, productSearch, quantityInput, receiptPreview, sessionSalesOpen, closeCashOpen]);
 
   useEffect(() => {
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
@@ -1682,6 +1693,21 @@ export default function SalesStartPage({
                     Abrir caixa
                   </button>
                 ) : null}
+                {cashCanSell ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (cart.length > 0) {
+                        Toast.warning("Finalize ou cancele a venda atual antes de fechar o caixa.");
+                        return;
+                      }
+                      setCloseCashOpen(true);
+                    }}
+                    className="rounded-lg border border-success/40 bg-bg-light px-3 py-1 text-xs font-bold text-success"
+                  >
+                    Fechar caixa
+                  </button>
+                ) : null}
               </div>
             </div>
 
@@ -1920,6 +1946,21 @@ export default function SalesStartPage({
                 { key: "F6", label: "Cupom", run: () => setCouponOpen(true) },
                 { key: "F8", label: "Cancelar cupom", run: () => void cancelSale() },
                 { key: "F12", label: "Totalizar cupom", run: () => void openPayment() },
+                {
+                  key: "CX",
+                  label: "Fechar caixa",
+                  run: () => {
+                    if (!cashCanSell) {
+                      Toast.info("Não há caixa aberto para fechar.");
+                      return;
+                    }
+                    if (cart.length > 0) {
+                      Toast.warning("Finalize ou cancele a venda atual antes de fechar o caixa.");
+                      return;
+                    }
+                    setCloseCashOpen(true);
+                  },
+                },
               ].map((shortcut) => (
                 <li key={shortcut.key}>
                   <button
@@ -2234,6 +2275,19 @@ export default function SalesStartPage({
             dismissedCashPrompt.current = true;
             setAskCash(false);
             setCashStatus(status);
+          }}
+        />
+      ) : null}
+
+      {closeCashOpen && cashStatus?.currentSession ? (
+        <CloseCashForSaleDialog
+          status={cashStatus}
+          onCancel={() => setCloseCashOpen(false)}
+          onClosed={(status) => {
+            setCloseCashOpen(false);
+            setCashStatus(status);
+            dismissedCashPrompt.current = false;
+            setAskCash(true);
           }}
         />
       ) : null}
