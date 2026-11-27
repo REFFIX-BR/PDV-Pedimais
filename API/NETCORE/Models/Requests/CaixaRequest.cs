@@ -8,6 +8,13 @@ namespace HORUSPDV_API.Models.Requests;
 public class AbrirCaixaRequest
 {
     public string OpeningAmount { get; set; } = "0,00";
+    public string MachineId { get; set; } = "";
+    public string TerminalCode { get; set; } = "";
+}
+
+public class ClaimTerminalRequest
+{
+    public string MachineId { get; set; } = "";
 }
 
 public class FecharCaixaRequest

@@ -21,6 +21,7 @@ import ReceiptPreviewModal, {
   type PaymentType,
   type SaleReceipt,
 } from "@/components/Admin/ReceiptPreviewModal";
+import SessionSalesPrintModal from "@/components/Admin/SessionSalesPrintModal";
 import { companyService, type CompanyDto } from "@/services/api/companyService";
 import { productService, recordOfflineSale, reduceCachedProductStock } from "@/services/api/productService";
 import { OUTBOX_SENT_EVENT } from "@/services/offline/outbox";
@@ -29,6 +30,11 @@ import { salesHistoryService } from "@/services/api/salesHistoryService";
 import { readFormDraft, usePersistFormDraft } from "@/utils/formDraft";
 import { creditPaymentCode, formatPaymentLabel, installmentPhrase } from "@/utils/paymentLabel";
 import { getPrintPreviewEnabled } from "@/utils/pdvPreferences";
+import { getStoredAuthUser } from "@/utils/authStorage";
+import {
+  ensureTerminalStation,
+  readCachedTerminalCode,
+} from "@/utils/terminalStation";
 
 type SalesStartPageProps = {
   onExit?: () => void;
@@ -347,8 +353,12 @@ export default function SalesStartPage({
   });
   const [lastReceipt, setLastReceipt] = useState<SaleReceipt | null>(null);
   const [receiptPreview, setReceiptPreview] = useState<SaleReceipt | null>(null);
+  const [sessionSalesOpen, setSessionSalesOpen] = useState(false);
   const [printPreviewEnabled, setPrintPreviewEnabled] = useState(() =>
     getPrintPreviewEnabled(),
+  );
+  const [terminalCode, setTerminalCode] = useState(() =>
+    readCachedTerminalCode(getStoredAuthUser()?.companyId || ""),
   );
 
   const selectedProduct = useMemo(
@@ -507,6 +517,20 @@ export default function SalesStartPage({
       .catch(() => {
         Toast.error("Não foi possível carregar dados da empresa no PDV.");
       });
+  }, []);
+
+  useEffect(() => {
+    const companyId = getStoredAuthUser()?.companyId || "";
+    if (!companyId) return;
+    let active = true;
+    ensureTerminalStation(companyId)
+      .then((station) => {
+        if (active && station.terminalCode) setTerminalCode(station.terminalCode);
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
   }, []);
 
   useEffect(() => {
@@ -825,12 +849,12 @@ export default function SalesStartPage({
     }
   };
 
-  const printLastSale = () => {
-    if (!lastReceipt) {
-      Toast.info("Nenhuma venda finalizada nesta estação.");
+  const openSessionSalesPrint = () => {
+    if (!cashStatus?.currentSession && !lastReceipt) {
+      Toast.info("Abra o caixa ou finalize uma venda para reimprimir.");
       return;
     }
-    setReceiptPreview(lastReceipt);
+    setSessionSalesOpen(true);
   };
 
   const cancelSale = useCallback(async () => {
@@ -1040,9 +1064,6 @@ export default function SalesStartPage({
       await loadProducts().catch(() => undefined);
       notifyStockChanged();
       saveLastReceipt(receipt);
-      if (printPreviewEnabled) {
-        setReceiptPreview(receipt);
-      }
       Toast.success(
         result.savedOffline
           ? `Venda ${receipt.saleNumber} guardada neste caixa. Vai para o servidor quando a internet voltar.`
@@ -1071,7 +1092,7 @@ export default function SalesStartPage({
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
       if (event.repeat || event.ctrlKey || event.altKey || event.metaKey) return;
       if (event.key === "Shift") return;
-      if (checkoutOpen || couponOpen || lineAdjustment || receiptPreview) return;
+      if (checkoutOpen || couponOpen || lineAdjustment || receiptPreview || sessionSalesOpen) return;
 
       const scan = scanRef.current;
       const now = performance.now();
@@ -1190,7 +1211,7 @@ export default function SalesStartPage({
 
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [checkoutOpen, couponOpen, lineAdjustment, productSearch, quantityInput, receiptPreview]);
+  }, [checkoutOpen, couponOpen, lineAdjustment, productSearch, quantityInput, receiptPreview, sessionSalesOpen]);
 
   useEffect(() => {
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
@@ -1486,7 +1507,7 @@ export default function SalesStartPage({
             <div className="grid grid-cols-1 gap-1 border-b border-border-primary bg-bg-gray-theme px-3 py-2 text-xs text-text-primary sm:grid-cols-[1fr_200px] sm:gap-0">
               <p>
                 <span className="font-semibold">Empresa:</span>{" "}
-                {company?.fantasyName || "PDV-Pedimais"}
+                {company?.fantasyName || company?.corporateName || "—"}
               </p>
               <p className="sm:text-right">
                 <span className="font-semibold">CNPJ:</span> {company?.cnpj || "-"}
@@ -1707,11 +1728,11 @@ export default function SalesStartPage({
                 </button>
                 <button
                   type="button"
-                  onClick={printLastSale}
+                  onClick={openSessionSalesPrint}
                   className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl border border-border-secondary px-4 py-2 text-sm font-semibold text-text-secondary transition hover:bg-hover-light hover:text-text-primary"
                 >
                   <Printer size={16} />
-                  Imprimir última venda
+                  Imprimir venda
                 </button>
                 <button
                   type="button"
@@ -1726,11 +1747,14 @@ export default function SalesStartPage({
               <footer className="space-y-0.5 border-t border-border-primary bg-bg-primary px-3 py-2 text-[11px] text-text-secondary sm:grid sm:grid-cols-3 sm:items-center sm:space-y-0 sm:text-xs">
                 <p>Usuário: {operatorName}</p>
                 <p className="sm:text-center">
-                  Estabelecimento: {company?.fantasyName || "PDV-Pedimais"}
+                  Estabelecimento:{" "}
+                  {company?.fantasyName || company?.corporateName || "—"}
                 </p>
                 <p className="sm:text-right">
                   Prévia impressão: {printPreviewEnabled ? "Sim" : "Não"} • Caixa:{" "}
-                  {cashCanSell ? "PDV01 aberto" : "bloqueado"}
+                  {cashCanSell
+                    ? `${cashStatus?.currentSession?.terminalCode || terminalCode || "PDV"} aberto`
+                    : "bloqueado"}
                 </p>
               </footer>
             </div>
@@ -2060,6 +2084,36 @@ export default function SalesStartPage({
             dismissedCashPrompt.current = true;
             setAskCash(false);
             setCashStatus(status);
+          }}
+        />
+      ) : null}
+
+      {sessionSalesOpen ? (
+        <SessionSalesPrintModal
+          open={sessionSalesOpen}
+          session={cashStatus?.currentSession}
+          company={
+            company
+              ? {
+                  fantasyName: company.fantasyName,
+                  corporateName: company.corporateName,
+                  cnpj: company.cnpj,
+                  address: company.address,
+                  number: company.number,
+                  neighborhood: company.neighborhood,
+                  city: company.city,
+                  uf: company.uf,
+                  phone: company.phone,
+                  sacPhone: company.sacPhone,
+                }
+              : null
+          }
+          formatMoney={formatMoneyBr}
+          fallbackReceipt={lastReceipt}
+          onClose={() => setSessionSalesOpen(false)}
+          onSelectReceipt={(receipt) => {
+            setSessionSalesOpen(false);
+            setReceiptPreview(receipt);
           }}
         />
       ) : null}

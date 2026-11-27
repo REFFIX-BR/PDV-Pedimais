@@ -204,8 +204,11 @@ public class RelatorioAB(Connection connection)
                     .Sum(sale => sale.TotalAmount);
 
                 var total = sessionSales.Sum(sale => sale.TotalAmount);
+                var terminal = string.IsNullOrWhiteSpace(session.TerminalCode) ? "-" : session.TerminalCode;
+                var operador = string.IsNullOrWhiteSpace(session.OperatorName) ? "-" : session.OperatorName;
                 return Row(
-                    ("operador", string.IsNullOrWhiteSpace(session.OperatorName) ? "-" : session.OperatorName),
+                    ("caixa", terminal),
+                    ("operador", operador),
                     ("abertura", BrazilTime.ToBrazil(session.OpenedAt).ToString("yyyy-MM-dd HH:mm:ss")),
                     ("fechamento", session.ClosedAt is null
                         ? "-"
@@ -224,7 +227,8 @@ public class RelatorioAB(Connection connection)
 
         return Result(
             Columns(
-                ("operador", "Caixa / Operador"),
+                ("caixa", "Caixa"),
+                ("operador", "Operador"),
                 ("abertura", "Abertura"),
                 ("fechamento", "Fechamento"),
                 ("status", "Status"),
@@ -315,13 +319,20 @@ public class RelatorioAB(Connection connection)
     private async Task<List<ReportCashRow>> ListarCaixasAsync(string companyId)
     {
         const string sql = """
-            SELECT OpenedAt, ClosedAt, OpeningAmount, ClosingAmount, OperatorName
+            SELECT OpenedAt, ClosedAt, OpeningAmount, ClosingAmount, OperatorName, TerminalCode
             FROM CaixaSessoes
             WHERE CompanyId = @CompanyId
             ORDER BY OpenedAt DESC;
             """;
 
         await using var db = await connection.OpenConnectionAsync();
+        await using (var ensure = new SqlCommand(
+            "ALTER TABLE CaixaSessoes ADD COLUMN IF NOT EXISTS TerminalCode varchar(20) NOT NULL DEFAULT '';",
+            db))
+        {
+            await ensure.ExecuteNonQueryAsync();
+        }
+
         await using var command = new SqlCommand(sql, db);
         command.Parameters.AddWithValue("@CompanyId", companyId);
         await using var reader = await command.ExecuteReaderAsync();
@@ -333,7 +344,8 @@ public class RelatorioAB(Connection connection)
                 reader.IsDBNull(reader.GetOrdinal("ClosedAt")) ? null : reader.GetDateTimeOffset(reader.GetOrdinal("ClosedAt")),
                 ParseMoney(ReadString(reader, "OpeningAmount")),
                 ParseMoney(ReadString(reader, "ClosingAmount")),
-                ReadString(reader, "OperatorName")));
+                ReadString(reader, "OperatorName"),
+                ReadString(reader, "TerminalCode")));
         }
 
         return rows;
@@ -520,5 +532,6 @@ public class RelatorioAB(Connection connection)
         DateTimeOffset? ClosedAt,
         decimal OpeningAmount,
         decimal ClosingAmount,
-        string OperatorName);
+        string OperatorName,
+        string TerminalCode);
 }

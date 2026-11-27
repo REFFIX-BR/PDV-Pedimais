@@ -19,6 +19,19 @@ public class HorusCaixaService(CaixaAB caixaAB)
     public CaixaStatusDto GetStatus(AuthenticatedUser currentUser, DateTimeOffset? reference = null)
         => BuildStatus(currentUser, reference ?? DateTimeOffset.Now);
 
+    public CaixaTerminalDto ClaimTerminal(ClaimTerminalRequest request, AuthenticatedUser currentUser)
+    {
+        var now = DateTimeOffset.Now;
+        var terminal = caixaAB.ClaimTerminalAsync(currentUser.CompanyId, request.MachineId, now)
+            .GetAwaiter()
+            .GetResult();
+        return new CaixaTerminalDto
+        {
+            MachineId = terminal.MachineId,
+            TerminalCode = terminal.TerminalCode
+        };
+    }
+
     public CaixaStatusDto Abrir(AbrirCaixaRequest request, AuthenticatedUser currentUser)
     {
         var now = DateTimeOffset.Now;
@@ -35,13 +48,45 @@ public class HorusCaixaService(CaixaAB caixaAB)
                 "O seu caixa está fora do período. Feche ele antes de abrir outro.");
         }
 
+        var machineId = (request.MachineId ?? "").Trim();
+        if (string.IsNullOrWhiteSpace(machineId))
+        {
+            throw new InvalidOperationException("Identifique o computador para abrir o caixa.");
+        }
+
+        var terminal = caixaAB.ClaimTerminalAsync(currentUser.CompanyId, machineId, now)
+            .GetAwaiter()
+            .GetResult();
+        var terminalCode = terminal.TerminalCode;
+        var requestedCode = (request.TerminalCode ?? "").Trim();
+        if (!string.IsNullOrWhiteSpace(requestedCode)
+            && !string.Equals(requestedCode, terminalCode, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidOperationException(
+                $"Este computador é o {terminalCode}. Atualize o PDV e tente de novo.");
+        }
+
+        var terminalBusy = caixaAB.ListarSessoesAsync(currentUser.CompanyId)
+            .GetAwaiter()
+            .GetResult()
+            .FirstOrDefault(item =>
+                item.ClosedAt is null
+                && !string.IsNullOrWhiteSpace(item.TerminalCode)
+                && string.Equals(item.TerminalCode, terminalCode, StringComparison.OrdinalIgnoreCase));
+        if (terminalBusy is not null)
+        {
+            throw new InvalidOperationException(
+                $"{terminalCode} já está aberto por {terminalBusy.OperatorName}. Feche esse caixa antes.");
+        }
+
         caixaAB.AbrirAsync(
                 $"cx-{DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}",
                 currentUser.CompanyId,
                 now,
                 NormalizeMoney(request.OpeningAmount),
                 currentUser.Id,
-                currentUser.Name)
+                currentUser.Name,
+                terminalCode)
             .GetAwaiter()
             .GetResult();
         return BuildStatus(currentUser, now);
@@ -169,6 +214,7 @@ public class HorusCaixaService(CaixaAB caixaAB)
             });
             drawers.Add(new CaixaPainelItemDto
             {
+                TerminalCode = string.IsNullOrWhiteSpace(session.TerminalCode) ? "-" : session.TerminalCode,
                 OperatorName = session.OperatorName,
                 OpenedAt = session.OpenedAt.ToString("o"),
                 ElapsedMinutes = Math.Max(0, (int)Math.Floor((now - session.OpenedAt).TotalMinutes)),
@@ -260,6 +306,7 @@ public class HorusCaixaService(CaixaAB caixaAB)
                 .Where(item => item.ClosedAt is null && item.OperatorId != currentUser.Id)
                 .Select(item => new CaixaAbertoDto
                 {
+                    TerminalCode = string.IsNullOrWhiteSpace(item.TerminalCode) ? "-" : item.TerminalCode,
                     OperatorName = item.OperatorName,
                     OpenedAt = item.OpenedAt.ToString("o"),
                     ElapsedMinutes = Math.Max(0, (int)Math.Floor((now - item.OpenedAt).TotalMinutes))
@@ -302,6 +349,7 @@ public class HorusCaixaService(CaixaAB caixaAB)
             OperatorName = source.OperatorName,
             ClosedByName = source.ClosedByName,
             Note = source.Note,
+            TerminalCode = string.IsNullOrWhiteSpace(source.TerminalCode) ? "" : source.TerminalCode,
             ElapsedMinutes = Math.Max(0, (int)Math.Floor(elapsed.TotalMinutes)),
             SupplyTotal = FormatMoney(drawer?.Supplies ?? 0),
             WithdrawalTotal = FormatMoney(drawer?.Withdrawals ?? 0),
@@ -383,6 +431,7 @@ public class CaixaPainelDto
 
 public class CaixaPainelItemDto
 {
+    public string TerminalCode { get; set; } = "";
     public string OperatorName { get; set; } = "";
     public string OpenedAt { get; set; } = "";
     public int ElapsedMinutes { get; set; }
@@ -401,9 +450,16 @@ public class CaixaPainelItemDto
 
 public class CaixaAbertoDto
 {
+    public string TerminalCode { get; set; } = "";
     public string OperatorName { get; set; } = "";
     public string OpenedAt { get; set; } = "";
     public int ElapsedMinutes { get; set; }
+}
+
+public class CaixaTerminalDto
+{
+    public string MachineId { get; set; } = "";
+    public string TerminalCode { get; set; } = "";
 }
 
 public class CaixaSessionDto
@@ -417,6 +473,7 @@ public class CaixaSessionDto
     public string OperatorName { get; set; } = "";
     public string ClosedByName { get; set; } = "";
     public string Note { get; set; } = "";
+    public string TerminalCode { get; set; } = "";
     public int ElapsedMinutes { get; set; }
     public string SupplyTotal { get; set; } = "0,00";
     public string WithdrawalTotal { get; set; } = "0,00";

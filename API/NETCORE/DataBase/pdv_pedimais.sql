@@ -157,10 +157,25 @@ CREATE TABLE IF NOT EXISTS caixasessoes (
     operatorname varchar(180) NOT NULL DEFAULT '',
     closedbyid varchar(40) NOT NULL DEFAULT '',
     closedbyname varchar(180) NOT NULL DEFAULT '',
-    note varchar(500) NOT NULL DEFAULT ''
+    note varchar(500) NOT NULL DEFAULT '',
+    terminalcode varchar(20) NOT NULL DEFAULT ''
 );
 
 CREATE INDEX IF NOT EXISTS ix_caixasessoes_closedat ON caixasessoes (closedat);
+
+CREATE TABLE IF NOT EXISTS caixaterminais (
+    id varchar(40) PRIMARY KEY,
+    companyid varchar(40) NOT NULL,
+    machineid varchar(80) NOT NULL,
+    terminalcode varchar(20) NOT NULL,
+    createdat timestamptz NOT NULL DEFAULT now(),
+    lastseenat timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_caixaterminais_company_machine
+    ON caixaterminais (companyid, machineid);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_caixaterminais_company_code
+    ON caixaterminais (companyid, terminalcode);
 
 CREATE TABLE IF NOT EXISTS caixamovimentos (
     id varchar(40) PRIMARY KEY,
@@ -312,3 +327,4 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_cupons_company_code ON cupons (companyid, c
 ALTER TABLE empresas ADD COLUMN IF NOT EXISTS planexpiresat timestamptz NULL;
 ALTER TABLE empresas ADD COLUMN IF NOT EXISTS maintenancestatus varchar(20) NOT NULL DEFAULT 'operando';
 ALTER TABLE empresas ADD COLUMN IF NOT EXISTS maintenancemessage varchar(500) NOT NULL DEFAULT '';
+ALTER TABLE caixasessoes ADD COLUMN IF NOT EXISTS terminalcode varchar(20) NOT NULL DEFAULT '';

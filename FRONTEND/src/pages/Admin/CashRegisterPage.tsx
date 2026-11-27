@@ -22,6 +22,8 @@ import {
 import { OUTBOX_SENT_EVENT } from "@/services/offline/outbox";
 import { formatBrazilDateTime } from "@/utils/brazilTime";
 import { formatPaymentLabel } from "@/utils/paymentLabel";
+import { getStoredAuthUser } from "@/utils/authStorage";
+import { ensureTerminalStation } from "@/utils/terminalStation";
 
 type CashRegisterMode = "caixa" | "sangria" | "suprimento";
 
@@ -299,9 +301,17 @@ export default function CashRegisterPage({ mode = "caixa" }: { mode?: CashRegist
   const openCashRegister = async () => {
     setSaving(true);
     try {
-      const status = await cashRegisterService.open(openingAmount);
+      const companyId = getStoredAuthUser()?.companyId || "";
+      const station = await ensureTerminalStation(companyId);
+      const status = await cashRegisterService.open(
+        openingAmount,
+        station.machineId,
+        station.terminalCode,
+      );
       setCashStatus(status ?? null);
-      Toast.success("Caixa aberto. Frente de caixa liberada para venda.");
+      Toast.success(
+        `Caixa ${station.terminalCode || ""} aberto. Frente de caixa liberada para venda.`.trim(),
+      );
     } catch (error) {
       Toast.error(error instanceof Error ? error.message : "Não foi possível abrir o caixa.");
     } finally {
@@ -393,7 +403,7 @@ export default function CashRegisterPage({ mode = "caixa" }: { mode?: CashRegist
               </p>
               <h2 className="text-xl font-bold text-text-primary">
                 {canSell
-                  ? `Aberto por ${formatElapsed(currentSession?.elapsedMinutes ?? 0)}`
+                  ? `${currentSession?.terminalCode ? `${currentSession.terminalCode} · ` : ""}Aberto por ${formatElapsed(currentSession?.elapsedMinutes ?? 0)}`
                   : cashStatus?.blockReason || "Abra o caixa para liberar o PDV."}
               </h2>
               {currentSession ? (
@@ -426,10 +436,14 @@ export default function CashRegisterPage({ mode = "caixa" }: { mode?: CashRegist
           <ul className="mt-3 space-y-2">
             {(cashStatus?.openDrawers ?? []).map((drawer) => (
               <li
-                key={`${drawer.operatorName}-${drawer.openedAt}`}
+                key={`${drawer.terminalCode}-${drawer.operatorName}-${drawer.openedAt}`}
                 className="flex items-center justify-between gap-3 rounded-xl border border-border-primary px-3 py-2 text-sm"
               >
-                <span className="font-semibold text-text-primary">{drawer.operatorName}</span>
+                <span className="font-semibold text-text-primary">
+                  {drawer.terminalCode && drawer.terminalCode !== "-"
+                    ? `${drawer.terminalCode} · ${drawer.operatorName}`
+                    : drawer.operatorName}
+                </span>
                 <span className="text-text-secondary">
                   Aberto desde {formatDateTime(drawer.openedAt)} • {formatElapsed(drawer.elapsedMinutes)}
                 </span>

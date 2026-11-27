@@ -265,6 +265,26 @@ BEGIN
     ALTER TABLE CaixaSessoes ADD CompanyId NVARCHAR(40) NOT NULL CONSTRAINT DF_CaixaSessoes_CompanyId DEFAULT N'empresa-principal';
 END;
 
+IF COL_LENGTH(N'CaixaSessoes', N'TerminalCode') IS NULL
+BEGIN
+    ALTER TABLE CaixaSessoes ADD TerminalCode NVARCHAR(20) NOT NULL CONSTRAINT DF_CaixaSessoes_TerminalCode DEFAULT N'';
+END;
+
+IF OBJECT_ID(N'CaixaTerminais', N'U') IS NULL
+BEGIN
+    CREATE TABLE CaixaTerminais
+    (
+        Id NVARCHAR(40) NOT NULL CONSTRAINT PK_CaixaTerminais PRIMARY KEY,
+        CompanyId NVARCHAR(40) NOT NULL,
+        MachineId NVARCHAR(80) NOT NULL,
+        TerminalCode NVARCHAR(20) NOT NULL,
+        CreatedAt DATETIMEOFFSET NOT NULL,
+        LastSeenAt DATETIMEOFFSET NOT NULL,
+        CONSTRAINT UQ_CaixaTerminais_Company_Machine UNIQUE (CompanyId, MachineId),
+        CONSTRAINT UQ_CaixaTerminais_Company_Code UNIQUE (CompanyId, TerminalCode)
+    );
+END;
+
 IF OBJECT_ID(N'CaixaMovimentos', N'U') IS NULL
 BEGIN
     CREATE TABLE CaixaMovimentos

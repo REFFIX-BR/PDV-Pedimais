@@ -20,6 +20,7 @@ export type CashRegisterSessionDto = {
   operatorName: string;
   closedByName: string;
   note: string;
+  terminalCode?: string;
   elapsedMinutes: number;
   supplyTotal?: string;
   withdrawalTotal?: string;
@@ -48,9 +49,15 @@ export type CashMovementDto = {
 };
 
 export type OpenDrawerDto = {
+  terminalCode?: string;
   operatorName: string;
   openedAt: string;
   elapsedMinutes: number;
+};
+
+export type CashTerminalDto = {
+  machineId: string;
+  terminalCode: string;
 };
 
 export type CashRegisterStatusDto = {
@@ -66,6 +73,7 @@ export type CashRegisterStatusDto = {
 };
 
 export type CashDrawerOverviewDto = {
+  terminalCode?: string;
   operatorName: string;
   openedAt: string;
   elapsedMinutes: number;
@@ -123,6 +131,13 @@ export const cashRegisterService = {
     const response = await apiRequest<CashOverviewDto>(`${CAIXA_API_URL}/painel`);
     return response.data;
   },
+  async claimTerminal(machineId: string) {
+    const response = await apiRequest<CashTerminalDto>(`${CAIXA_API_URL}/terminal/claim`, {
+      method: "POST",
+      body: JSON.stringify({ machineId }),
+    });
+    return response.data;
+  },
   async status() {
     try {
       const response = await apiRequest<CashRegisterStatusDto>(`${CAIXA_API_URL}/status`);
@@ -138,11 +153,11 @@ export const cashRegisterService = {
       return readJsonCache<CashRegisterStatusDto>(CASH_CACHE);
     }
   },
-  async open(openingAmount: string) {
+  async open(openingAmount: string, machineId: string, terminalCode = "") {
     try {
       const response = await apiRequest<CashRegisterStatusDto>(`${CAIXA_API_URL}/abrir`, {
         method: "POST",
-        body: JSON.stringify({ openingAmount }),
+        body: JSON.stringify({ openingAmount, machineId, terminalCode }),
         offlineQueue: true,
         cacheKey: CASH_CACHE,
       });
@@ -162,6 +177,7 @@ export const cashRegisterService = {
           operatorName: "",
           closedByName: "",
           note: "",
+          terminalCode,
           elapsedMinutes: 0,
           supplyTotal: "0,00",
           withdrawalTotal: "0,00",

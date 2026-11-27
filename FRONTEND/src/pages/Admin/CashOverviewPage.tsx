@@ -118,10 +118,14 @@ export default function CashOverviewPage() {
       ) : (
         <div data-tour="caixas-lista" className="grid gap-4">
           {drawers.map((drawer) => (
-            <article key={`${drawer.operatorName}-${drawer.openedAt}`} className="card p-4 md:p-5">
+            <article key={`${drawer.terminalCode}-${drawer.operatorName}-${drawer.openedAt}`} className="card p-4 md:p-5">
               <div className="flex flex-wrap items-start justify-between gap-2">
                 <div>
-                  <h2 className="text-lg font-semibold text-text-primary">{drawer.operatorName}</h2>
+                  <h2 className="text-lg font-semibold text-text-primary">
+                    {drawer.terminalCode && drawer.terminalCode !== "-"
+                      ? `${drawer.terminalCode} · ${drawer.operatorName}`
+                      : drawer.operatorName}
+                  </h2>
                   <p className="text-sm text-text-secondary">
                     Aberto desde {formatDateTime(drawer.openedAt)} • {formatElapsed(drawer.elapsedMinutes)}
                   </p>

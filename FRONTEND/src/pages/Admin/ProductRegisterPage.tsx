@@ -38,7 +38,9 @@ type Product = {
   totalPriceOnProduct: string;
 };
 
-type ProductFormData = Omit<Product, "id">;
+type ProductFormData = Omit<Product, "id"> & {
+  productBarcode: string;
+};
 
 type QuickSupplierDraft = SupplierPayload;
 
@@ -47,6 +49,7 @@ const EMPTY_FORM: ProductFormData = {
   productImageName: "",
   productName: "",
   productCode: "",
+  productBarcode: "",
   productSupplier: "",
   productDescription: "",
   productUnit: "un",
@@ -55,6 +58,43 @@ const EMPTY_FORM: ProductFormData = {
   productSalePrice: "",
   totalPriceOnProduct: "",
 };
+
+function barcodeFromDescription(description?: string) {
+  return (description || "").match(/\d{8,}/)?.[0] ?? "";
+}
+
+function sanitizeBarcodeInput(value: string) {
+  return value.replace(/\D/g, "").slice(0, 18);
+}
+
+function mergeBarcodeIntoDescription(description: string, barcode: string) {
+  const digits = sanitizeBarcodeInput(barcode);
+  const without = (description || "")
+    .replace(/\b\d{8,}\b/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!digits) return without;
+  return without ? `${without} ${digits}` : digits;
+}
+
+function toProductPayload(form: ProductFormData): Omit<Product, "id"> {
+  const barcode = sanitizeBarcodeInput(form.productBarcode);
+  const productCode = form.productCode.trim() || barcode;
+  const productDescription = mergeBarcodeIntoDescription(form.productDescription, barcode);
+  return {
+    productImageUrl: form.productImageUrl,
+    productImageName: form.productImageName,
+    productName: form.productName.trim(),
+    productCode,
+    productSupplier: form.productSupplier.trim(),
+    productDescription,
+    productUnit: form.productUnit || "un",
+    productQnt: form.productQnt.trim() || "0",
+    productUnitPrice: form.productUnitPrice,
+    productSalePrice: form.productSalePrice,
+    totalPriceOnProduct: form.totalPriceOnProduct,
+  };
+}
 
 const EMPTY_SUPPLIER_DRAFT: QuickSupplierDraft = {
   companyName: "",
@@ -387,8 +427,25 @@ function ProductFormDrawer({
                   value={value.productCode}
                   onChange={(event) => setField("productCode", event.target.value)}
                   className="input-field w-full"
-                  placeholder="Código"
+                  placeholder="Ex.: 002719 ou o próprio EAN"
                 />
+                <p className="mt-1 text-xs text-text-secondary">
+                  Código interno da loja. Se deixar vazio, usamos o código de barras.
+                </p>
+              </label>
+              <label className="block">
+                <span className="mb-1.5 block text-sm text-text-secondary">Código de barras</span>
+                <input
+                  value={value.productBarcode}
+                  inputMode="numeric"
+                  onChange={(event) => setField("productBarcode", sanitizeBarcodeInput(event.target.value))}
+                  className="input-field w-full"
+                  placeholder="Ex.: 7891032016601"
+                  autoComplete="off"
+                />
+                <p className="mt-1 text-xs text-text-secondary">
+                  Bipe o leitor aqui ou digite o EAN. No caixa, o bip encontra o produto por este código.
+                </p>
               </label>
               <SearchableSelectField
                 label="Fornecedor *"
@@ -405,13 +462,13 @@ function ProductFormDrawer({
               />
               <label className="block md:col-span-2">
                 <span className="mb-1.5 block text-sm text-text-secondary">
-                  Descrição do Produto *
+                  Descrição do Produto
                 </span>
                 <textarea
                   value={value.productDescription}
                   onChange={(event) => setField("productDescription", event.target.value)}
                   className="input-field min-h-[96px] w-full"
-                  placeholder="Descrição do Produto"
+                  placeholder="Opcional. O código de barras é guardado junto para a frente de caixa."
                 />
               </label>
             </div>
@@ -675,7 +732,8 @@ export default function ProductRegisterPage({ canDelete = true }: { canDelete?: 
     return products.filter(
       (product) =>
         product.productName.toLowerCase().includes(normalized) ||
-        product.productCode.toLowerCase().includes(normalized),
+        product.productCode.toLowerCase().includes(normalized) ||
+        barcodeFromDescription(product.productDescription).includes(normalized),
     );
   }, [products, search]);
 
@@ -727,7 +785,14 @@ export default function ProductRegisterPage({ canDelete = true }: { canDelete?: 
 
   const openEditDrawer = (product: Product) => {
     setEditingId(product.id);
-    setForm({ ...product });
+    setForm({
+      ...product,
+      productBarcode: barcodeFromDescription(product.productDescription),
+      productDescription: product.productDescription
+        .replace(/\b\d{8,}\b/g, "")
+        .replace(/\s+/g, " ")
+        .trim(),
+    });
     setDrawerOpen(true);
   };
 
@@ -838,24 +903,29 @@ export default function ProductRegisterPage({ canDelete = true }: { canDelete?: 
   };
 
   const validateForm = () => {
+    const barcode = sanitizeBarcodeInput(form.productBarcode);
+    const hasCode = Boolean(form.productCode.trim() || barcode);
     const requiredFields: Array<keyof ProductFormData> = [
       "productName",
-      "productCode",
       "productSupplier",
-      "productDescription",
       "productUnitPrice",
       "productSalePrice",
       "totalPriceOnProduct",
     ];
 
     const missing = requiredFields.some((field) => !String(form[field]).trim());
-    if (missing) {
-      Toast.error("Preencha os campos obrigatórios.");
+    if (missing || !hasCode) {
+      Toast.error("Preencha nome, código ou código de barras, fornecedor e preços.");
       return false;
     }
 
     if (form.productName.trim().length < 3) {
       Toast.error("O nome do produto deve ter no mínimo 3 caracteres.");
+      return false;
+    }
+
+    if (barcode && barcode.length < 8) {
+      Toast.error("O código de barras deve ter pelo menos 8 dígitos.");
       return false;
     }
 
@@ -872,10 +942,7 @@ export default function ProductRegisterPage({ canDelete = true }: { canDelete?: 
 
     setSaving(true);
     try {
-      const payload = {
-        ...form,
-        productQnt: form.productQnt.trim() || "0",
-      };
+      const payload = toProductPayload(form);
       if (editingId) {
         const updated = await productService.update(editingId, payload);
         if (!updated) return;
@@ -1010,7 +1077,14 @@ export default function ProductRegisterPage({ canDelete = true }: { canDelete?: 
                     </div>
                   </td>
                   <td className="px-4 py-3">{product.productName}</td>
-                  <td className="px-4 py-3">{product.productCode}</td>
+                  <td className="px-4 py-3">
+                    <div>{product.productCode}</div>
+                    {barcodeFromDescription(product.productDescription) ? (
+                      <div className="text-xs text-text-secondary">
+                        EAN {barcodeFromDescription(product.productDescription)}
+                      </div>
+                    ) : null}
+                  </td>
                   <td className="px-4 py-3">{product.productSupplier}</td>
                   <td className="px-4 py-3">
                     <span className={isLowStock(parseStockQuantity(product.productQnt)) ? "font-semibold text-amber-800" : undefined}>

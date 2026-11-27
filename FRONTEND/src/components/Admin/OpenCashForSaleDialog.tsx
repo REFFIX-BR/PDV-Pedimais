@@ -10,6 +10,8 @@ import {
   type CashRegisterStatusDto,
 } from "@/services/api/cashRegisterService";
 import { maskMoneyBr } from "@/utils/inputMasks";
+import { getStoredAuthUser } from "@/utils/authStorage";
+import { ensureTerminalStation } from "@/utils/terminalStation";
 
 type OpenCashForSaleDialogProps = {
   status: CashRegisterStatusDto;
@@ -38,7 +40,9 @@ export default function OpenCashForSaleDialog({
         await cashRegisterService.close(value, "Fechamento para abrir o caixa do dia.");
       }
 
-      const next = await cashRegisterService.open(value);
+      const companyId = getStoredAuthUser()?.companyId || "";
+      const station = await ensureTerminalStation(companyId);
+      const next = await cashRegisterService.open(value, station.machineId, station.terminalCode);
       if (!next?.canSell) {
         Toast.error(next?.blockReason || "O caixa não liberou a venda.");
         return;

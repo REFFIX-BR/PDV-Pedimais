@@ -124,10 +124,22 @@ CREATE TABLE IF NOT EXISTS caixasessoes (
     operatorname TEXT NOT NULL DEFAULT '',
     closedbyid TEXT NOT NULL DEFAULT '',
     closedbyname TEXT NOT NULL DEFAULT '',
-    note TEXT NOT NULL DEFAULT ''
+    note TEXT NOT NULL DEFAULT '',
+    terminalcode TEXT NOT NULL DEFAULT ''
 );
 
 CREATE INDEX IF NOT EXISTS ix_caixasessoes_closedat ON caixasessoes (closedat);
+
+CREATE TABLE IF NOT EXISTS caixaterminais (
+    id TEXT PRIMARY KEY,
+    companyid TEXT NOT NULL,
+    machineid TEXT NOT NULL,
+    terminalcode TEXT NOT NULL,
+    createdat TEXT NOT NULL,
+    lastseenat TEXT NOT NULL,
+    CONSTRAINT uq_caixaterminais_company_machine UNIQUE (companyid, machineid),
+    CONSTRAINT uq_caixaterminais_company_code UNIQUE (companyid, terminalcode)
+);
 
 CREATE TABLE IF NOT EXISTS caixamovimentos (
     id TEXT PRIMARY KEY,

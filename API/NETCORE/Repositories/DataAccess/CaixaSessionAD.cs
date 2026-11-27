@@ -16,6 +16,17 @@ public class CaixaSessionAD
     public string OperatorName { get; set; } = string.Empty;
     public string ClosedByName { get; set; } = string.Empty;
     public string Note { get; set; } = string.Empty;
+    public string TerminalCode { get; set; } = string.Empty;
+}
+
+public class CaixaTerminalAD
+{
+    public string Id { get; set; } = string.Empty;
+    public string CompanyId { get; set; } = string.Empty;
+    public string MachineId { get; set; } = string.Empty;
+    public string TerminalCode { get; set; } = string.Empty;
+    public DateTimeOffset CreatedAt { get; set; }
+    public DateTimeOffset LastSeenAt { get; set; }
 }
 
 public class CaixaVendaAD

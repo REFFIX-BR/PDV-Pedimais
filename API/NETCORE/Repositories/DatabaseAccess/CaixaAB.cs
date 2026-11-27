@@ -12,9 +12,10 @@ public class CaixaAB(Connection connection)
     public async Task<List<CaixaSessionAD>> ListarSessoesAsync(string companyId)
     {
         await using var db = await connection.OpenConnectionAsync();
+        await EnsureTerminalSchemaAsync(db);
         await using var command = new SqlCommand(
             """
-            SELECT Id, OpenedAt, ClosedAt, OpeningAmount, ClosingAmount, OperatorId, OperatorName, ClosedByName, Note
+            SELECT Id, OpenedAt, ClosedAt, OpeningAmount, ClosingAmount, OperatorId, OperatorName, ClosedByName, Note, TerminalCode
             FROM CaixaSessoes
             WHERE CompanyId = @CompanyId
             ORDER BY OpenedAt DESC;
@@ -40,15 +41,17 @@ public class CaixaAB(Connection connection)
         DateTimeOffset openedAt,
         string openingAmount,
         string operatorId,
-        string operatorName)
+        string operatorName,
+        string terminalCode)
     {
         await using var db = await connection.OpenConnectionAsync();
+        await EnsureTerminalSchemaAsync(db);
         await using var command = new SqlCommand(
             """
             INSERT INTO CaixaSessoes
-                (Id, CompanyId, OpenedAt, OpeningAmount, ClosingAmount, OperatorId, OperatorName, ClosedById, ClosedByName, Note)
+                (Id, CompanyId, OpenedAt, OpeningAmount, ClosingAmount, OperatorId, OperatorName, ClosedById, ClosedByName, Note, TerminalCode)
             VALUES
-                (@Id, @CompanyId, @OpenedAt, @OpeningAmount, '0,00', @OperatorId, @OperatorName, '', '', '');
+                (@Id, @CompanyId, @OpenedAt, @OpeningAmount, '0,00', @OperatorId, @OperatorName, '', '', '', @TerminalCode);
             """,
             db);
         command.Parameters.AddWithValue("@Id", id);
@@ -57,6 +60,7 @@ public class CaixaAB(Connection connection)
         command.Parameters.AddWithValue("@OpeningAmount", openingAmount);
         command.Parameters.AddWithValue("@OperatorId", operatorId);
         command.Parameters.AddWithValue("@OperatorName", operatorName);
+        command.Parameters.AddWithValue("@TerminalCode", terminalCode ?? "");
         await command.ExecuteNonQueryAsync();
     }
 
@@ -89,6 +93,101 @@ public class CaixaAB(Connection connection)
         command.Parameters.AddWithValue("@Note", note);
         command.Parameters.AddWithValue("@Id", id);
         await command.ExecuteNonQueryAsync();
+    }
+
+    public async Task<CaixaTerminalAD> ClaimTerminalAsync(string companyId, string machineId, DateTimeOffset now)
+    {
+        var normalizedMachine = (machineId ?? "").Trim();
+        if (string.IsNullOrWhiteSpace(normalizedMachine) || normalizedMachine.Length > 80)
+        {
+            throw new InvalidOperationException("Identificador da máquina inválido.");
+        }
+
+        await using var db = await connection.OpenConnectionAsync();
+        await EnsureTerminalSchemaAsync(db);
+
+        await using (var existingCmd = new SqlCommand(
+            """
+            SELECT Id, CompanyId, MachineId, TerminalCode, CreatedAt, LastSeenAt
+            FROM CaixaTerminais
+            WHERE CompanyId = @CompanyId AND MachineId = @MachineId
+            LIMIT 1;
+            """,
+            db))
+        {
+            existingCmd.Parameters.AddWithValue("@CompanyId", companyId);
+            existingCmd.Parameters.AddWithValue("@MachineId", normalizedMachine);
+            await using var existingReader = await existingCmd.ExecuteReaderAsync();
+            if (await existingReader.ReadAsync())
+            {
+                var existing = MapTerminal(existingReader);
+                await existingReader.CloseAsync();
+                await using var touch = new SqlCommand(
+                    """
+                    UPDATE CaixaTerminais
+                       SET LastSeenAt = @LastSeenAt
+                     WHERE Id = @Id;
+                    """,
+                    db);
+                touch.Parameters.AddWithValue("@LastSeenAt", now);
+                touch.Parameters.AddWithValue("@Id", existing.Id);
+                await touch.ExecuteNonQueryAsync();
+                existing.LastSeenAt = now;
+                return existing;
+            }
+        }
+
+        var nextCode = await NextTerminalCodeAsync(db, companyId);
+        var created = new CaixaTerminalAD
+        {
+            Id = $"term-{DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}-{Random.Shared.Next(100, 999)}",
+            CompanyId = companyId,
+            MachineId = normalizedMachine,
+            TerminalCode = nextCode,
+            CreatedAt = now,
+            LastSeenAt = now
+        };
+
+        await using var insert = new SqlCommand(
+            """
+            INSERT INTO CaixaTerminais
+                (Id, CompanyId, MachineId, TerminalCode, CreatedAt, LastSeenAt)
+            VALUES
+                (@Id, @CompanyId, @MachineId, @TerminalCode, @CreatedAt, @LastSeenAt);
+            """,
+            db);
+        insert.Parameters.AddWithValue("@Id", created.Id);
+        insert.Parameters.AddWithValue("@CompanyId", created.CompanyId);
+        insert.Parameters.AddWithValue("@MachineId", created.MachineId);
+        insert.Parameters.AddWithValue("@TerminalCode", created.TerminalCode);
+        insert.Parameters.AddWithValue("@CreatedAt", created.CreatedAt);
+        insert.Parameters.AddWithValue("@LastSeenAt", created.LastSeenAt);
+        try
+        {
+            await insert.ExecuteNonQueryAsync();
+            return created;
+        }
+        catch
+        {
+            // Corrida: outra requisição do mesmo PC já claimou.
+            await using var retry = new SqlCommand(
+                """
+                SELECT Id, CompanyId, MachineId, TerminalCode, CreatedAt, LastSeenAt
+                FROM CaixaTerminais
+                WHERE CompanyId = @CompanyId AND MachineId = @MachineId
+                LIMIT 1;
+                """,
+                db);
+            retry.Parameters.AddWithValue("@CompanyId", companyId);
+            retry.Parameters.AddWithValue("@MachineId", normalizedMachine);
+            await using var retryReader = await retry.ExecuteReaderAsync();
+            if (await retryReader.ReadAsync())
+            {
+                return MapTerminal(retryReader);
+            }
+
+            throw;
+        }
     }
 
     public async Task<List<CaixaMovimentoAD>> ListarMovimentosAsync(string companyId, string sessionId)
@@ -260,6 +359,56 @@ public class CaixaAB(Connection connection)
         await command.ExecuteNonQueryAsync();
     }
 
+    private static async Task<string> NextTerminalCodeAsync(SqlConnection db, string companyId)
+    {
+        await using var command = new SqlCommand(
+            """
+            SELECT TerminalCode
+            FROM CaixaTerminais
+            WHERE CompanyId = @CompanyId;
+            """,
+            db);
+        command.Parameters.AddWithValue("@CompanyId", companyId);
+        await using var reader = await command.ExecuteReaderAsync();
+        var used = new HashSet<int>();
+        while (await reader.ReadAsync())
+        {
+            var code = ReadString(reader, "TerminalCode");
+            if (code.StartsWith("PDV", StringComparison.OrdinalIgnoreCase)
+                && int.TryParse(code[3..], out var number)
+                && number > 0)
+            {
+                used.Add(number);
+            }
+        }
+
+        var next = 1;
+        while (used.Contains(next)) next++;
+        return $"PDV{next:00}";
+    }
+
+    private static async Task EnsureTerminalSchemaAsync(SqlConnection db)
+    {
+        await using var command = new SqlCommand(
+            """
+            ALTER TABLE CaixaSessoes ADD COLUMN IF NOT EXISTS TerminalCode varchar(20) NOT NULL DEFAULT '';
+            CREATE TABLE IF NOT EXISTS CaixaTerminais (
+                Id varchar(40) PRIMARY KEY,
+                CompanyId varchar(40) NOT NULL,
+                MachineId varchar(80) NOT NULL,
+                TerminalCode varchar(20) NOT NULL,
+                CreatedAt timestamptz NOT NULL DEFAULT now(),
+                LastSeenAt timestamptz NOT NULL DEFAULT now()
+            );
+            CREATE UNIQUE INDEX IF NOT EXISTS uq_caixaterminais_company_machine
+                ON CaixaTerminais (CompanyId, MachineId);
+            CREATE UNIQUE INDEX IF NOT EXISTS uq_caixaterminais_company_code
+                ON CaixaTerminais (CompanyId, TerminalCode);
+            """,
+            db);
+        await command.ExecuteNonQueryAsync();
+    }
+
     private static CaixaSessionAD Map(SqlDataReader reader) => new()
     {
         Id = ReadString(reader, "Id"),
@@ -272,8 +421,32 @@ public class CaixaAB(Connection connection)
         OperatorId = ReadString(reader, "OperatorId"),
         OperatorName = ReadString(reader, "OperatorName"),
         ClosedByName = ReadString(reader, "ClosedByName"),
-        Note = ReadString(reader, "Note")
+        Note = ReadString(reader, "Note"),
+        TerminalCode = HasColumn(reader, "TerminalCode") ? ReadString(reader, "TerminalCode") : ""
     };
+
+    private static CaixaTerminalAD MapTerminal(SqlDataReader reader) => new()
+    {
+        Id = ReadString(reader, "Id"),
+        CompanyId = ReadString(reader, "CompanyId"),
+        MachineId = ReadString(reader, "MachineId"),
+        TerminalCode = ReadString(reader, "TerminalCode"),
+        CreatedAt = reader.GetDateTimeOffset(reader.GetOrdinal("CreatedAt")),
+        LastSeenAt = reader.GetDateTimeOffset(reader.GetOrdinal("LastSeenAt"))
+    };
+
+    private static bool HasColumn(SqlDataReader reader, string name)
+    {
+        for (var i = 0; i < reader.FieldCount; i++)
+        {
+            if (string.Equals(reader.GetName(i), name, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     private static string ReadString(SqlDataReader reader, string name)
     {

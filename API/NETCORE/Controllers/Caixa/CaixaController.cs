@@ -54,6 +54,29 @@ public class CaixaController(HorusCaixaService caixaService) : ControllerBase
         }
     }
 
+    [HttpPost("terminal/claim")]
+    public IActionResult ClaimTerminal([FromBody] ClaimTerminalRequest request)
+    {
+        if (HttpContext.Items["CurrentUser"] is not AuthenticatedUser currentUser)
+        {
+            return Unauthorized(new ApiResponse<object> { Success = false, Message = "Sessão não encontrada." });
+        }
+
+        try
+        {
+            return Ok(new ApiResponse<object>
+            {
+                Success = true,
+                Message = "Terminal do computador identificado.",
+                Data = caixaService.ClaimTerminal(request ?? new ClaimTerminalRequest(), currentUser)
+            });
+        }
+        catch (InvalidOperationException ex)
+        {
+            return BadRequest(new ApiResponse<object> { Success = false, Message = ex.Message });
+        }
+    }
+
     [HttpPost("abrir")]
     public IActionResult Abrir([FromBody] AbrirCaixaRequest request)
     {
@@ -68,7 +91,7 @@ public class CaixaController(HorusCaixaService caixaService) : ControllerBase
             {
                 Success = true,
                 Message = "Caixa aberto com sucesso.",
-                Data = caixaService.Abrir(request, currentUser)
+                Data = caixaService.Abrir(request ?? new AbrirCaixaRequest(), currentUser)
             });
         }
         catch (InvalidOperationException ex)
