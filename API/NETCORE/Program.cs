@@ -47,6 +47,7 @@ builder.Services.AddScoped<DevolucaoAB>();
 builder.Services.AddScoped<CupomAB>();
 builder.Services.AddScoped<ModuloMercadoAB>();
 builder.Services.AddScoped<CaixaAB>();
+builder.Services.AddScoped<ScaleAB>();
 builder.Services.AddScoped<HomeAB>();
 builder.Services.AddScoped<RelatorioAB>();
 builder.Services.AddScoped<HorusCaixaService>();

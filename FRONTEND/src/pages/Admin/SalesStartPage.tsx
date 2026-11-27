@@ -35,6 +35,15 @@ import {
   ensureTerminalStation,
   readCachedTerminalCode,
 } from "@/utils/terminalStation";
+import {
+  findProductByPlu,
+  looksLikeScaleEan,
+  normalizeScaleEanConfig,
+  parseScaleEan13,
+  quantityFromScaleLabel,
+} from "@/domain/scales/ean13ScaleParser";
+import { readScalePreferences } from "@/utils/scalePreferences";
+import { scaleService } from "@/services/api/scaleService";
 
 type SalesStartPageProps = {
   onExit?: () => void;
@@ -360,6 +369,8 @@ export default function SalesStartPage({
   const [terminalCode, setTerminalCode] = useState(() =>
     readCachedTerminalCode(getStoredAuthUser()?.companyId || ""),
   );
+  const [scalePrefs, setScalePrefs] = useState(() => readScalePreferences());
+  const [scalePluCodes, setScalePluCodes] = useState<Record<string, string[]>>({});
 
   const selectedProduct = useMemo(
     () => products.find((item) => item.id === selectedProductId) ?? null,
@@ -515,7 +526,8 @@ export default function SalesStartPage({
         if (data) setCompany(data);
       })
       .catch(() => {
-        Toast.error("Não foi possível carregar dados da empresa no PDV.");
+        // Não bloqueia a venda; só o cabeçalho/comprovante fica sem estabelecimento.
+        Toast.warning("Estabelecimento indisponível neste login. A venda continua liberada.");
       });
   }, []);
 
@@ -530,6 +542,48 @@ export default function SalesStartPage({
       .catch(() => undefined);
     return () => {
       active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    const syncLocal = () => setScalePrefs(readScalePreferences());
+    syncLocal();
+    window.addEventListener("horuspdv-scale-preferences", syncLocal);
+    let active = true;
+    scaleService
+      .getConfig()
+      .then((config) => {
+        if (!active || !config) return;
+        setScalePrefs((current) => ({
+          ...current,
+          ...normalizeScaleEanConfig({
+            enabled: config.enabled,
+            prefix: config.prefix,
+            pluDigits: config.pluDigits as 4 | 5 | 6,
+            payloadDigits: config.payloadDigits as 5 | 6 | 7,
+            payloadMode: config.payloadMode === "weight" ? "weight" : "value",
+          }),
+          departmentDefault: config.departmentDefault || current.departmentDefault,
+          adapter:
+            config.adapter === "mgv7" || config.adapter === "mgv-cloud" ? config.adapter : "file",
+        }));
+      })
+      .catch(() => undefined);
+    scaleService
+      .listLinks()
+      .then((links) => {
+        if (!active) return;
+        const map: Record<string, string[]> = {};
+        for (const link of links.filter((item) => item.active)) {
+          const plu = link.plu.replace(/\D/g, "").replace(/^0+/, "") || "0";
+          map[plu] = [...(map[plu] || []), link.productCode];
+        }
+        setScalePluCodes(map);
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+      window.removeEventListener("horuspdv-scale-preferences", syncLocal);
     };
   }, []);
 
@@ -759,8 +813,104 @@ export default function SalesStartPage({
   }, [cart, filteredProducts, productSearch, quantity, selectedProduct]);
 
   const placeScannedProduct = (code: string) => {
-    const found = findScannedProduct(products, code);
     const scan = scanRef.current;
+    const eanConfig = normalizeScaleEanConfig(scalePrefs);
+    if (looksLikeScaleEan(code, eanConfig)) {
+      const parsed = parseScaleEan13(code, eanConfig);
+      if (!parsed.ok) {
+        setProductSearch(scan.searchBefore);
+        setQuantityInput(scan.quantityBefore);
+        setShowProductOptions(false);
+        Toast.error(parsed.reason);
+        return;
+      }
+      const linkedCodes = scalePluCodes[parsed.pluNormalized] || [];
+      const scaleProduct = findProductByPlu(products, parsed.pluNormalized, linkedCodes);
+      if (scaleProduct === "ambiguous") {
+        setProductSearch(scan.searchBefore);
+        setQuantityInput(scan.quantityBefore);
+        setShowProductOptions(false);
+        Toast.error(`Mais de um produto para o PLU ${parsed.pluNormalized}.`);
+        return;
+      }
+      if (!scaleProduct) {
+        setProductSearch(scan.searchBefore);
+        setQuantityInput(scan.quantityBefore);
+        setShowProductOptions(false);
+        Toast.error(`PLU ${parsed.pluNormalized} sem produto no PDV. Vincule em Configurações.`);
+        return;
+      }
+      if (scaleProduct.unit !== "kg") {
+        setProductSearch(scan.searchBefore);
+        setQuantityInput(scan.quantityBefore);
+        setShowProductOptions(false);
+        Toast.error(`${scaleProduct.name} não está cadastrado em kg para etiqueta de balança.`);
+        return;
+      }
+      const measured = quantityFromScaleLabel(parsed, scaleProduct.salePrice);
+      if (measured.error || measured.quantityKg <= 0) {
+        setProductSearch(scan.searchBefore);
+        setQuantityInput(scan.quantityBefore);
+        setShowProductOptions(false);
+        Toast.error(measured.error || "Não foi possível calcular o peso da etiqueta.");
+        return;
+      }
+      const amount = measured.quantityKg;
+      const movement = stockMovement("kg", amount);
+      const alreadyReserved = reservedStock(cart, scaleProduct.id);
+      const tracksStock = scaleProduct.stock > 0;
+      const remaining = scaleProduct.stock - alreadyReserved - movement;
+      if (tracksStock && isLowStock(remaining)) {
+        Toast.warning(
+          `${scaleProduct.name} ficará com estoque baixo: ${formatMeasure(remaining, "kg")}.`,
+        );
+      }
+      setCart((current) => {
+        const existing = current.find((item) => item.id === scaleProduct.id && item.unit === "kg");
+        if (!existing) {
+          return [
+            ...current,
+            {
+              id: scaleProduct.id,
+              code: scaleProduct.code,
+              name: scaleProduct.name,
+              unit: "kg",
+              quantity: amount,
+              stockQuantity: movement,
+              unitPrice: scaleProduct.salePrice,
+              discount: 0,
+              surcharge: 0,
+            },
+          ];
+        }
+        return current.map((item) =>
+          item.id === scaleProduct.id && item.unit === "kg"
+            ? {
+                ...item,
+                quantity: item.quantity + amount,
+                stockQuantity: item.stockQuantity + movement,
+              }
+            : item,
+        );
+      });
+      setSelectedProductId(scaleProduct.id);
+      setProductSearch(scaleProduct.code);
+      setShowProductOptions(false);
+      setHighlightedProductIndex(0);
+      setQuantityInput("1");
+      Toast.success(
+        `${scaleProduct.name}: ${formatMeasure(amount, "kg")} pela etiqueta.`,
+      );
+      window.setTimeout(() => {
+        const input = productInputRef.current;
+        if (!input) return;
+        input.focus();
+        input.select();
+      }, 0);
+      return;
+    }
+
+    const found = findScannedProduct(products, code);
     if (found === "ambiguous") {
       setProductSearch(scan.searchBefore);
       setQuantityInput(scan.quantityBefore);

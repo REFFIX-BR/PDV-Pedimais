@@ -19,7 +19,8 @@
     "smoke:headed": "playwright test --config playwright.config.ts --headed",
     "smoke:keep": "SMOKE_RUN_ID=SMOKE_CONFERE SMOKE_KEEP_DATA=1 playwright test --config playwright.config.ts --headed",
     "smoke:install": "playwright install chromium",
-    "demo:video": "playwright test --config playwright.demo.config.ts"
+    "demo:video": "playwright test --config playwright.demo.config.ts",
+    "test:scale": "node --experimental-strip-types --test src/domain/scales/ean13ScaleParser.test.ts"
   },
   "dependencies": {
     "date-fns": "^4.1.0",

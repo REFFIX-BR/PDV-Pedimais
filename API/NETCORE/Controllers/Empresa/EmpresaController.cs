@@ -14,10 +14,14 @@ namespace HORUSPDV_API.Controllers.Empresa;
 
 [ApiController]
 [Route("api/[controller]")]
-[HorusAuthorizeRoles("administrador")]
 public class EmpresaController(EmpresaAB empresaAB) : ControllerBase
 {
+    /// <summary>
+    /// Leitura liberada ao caixa: estabelecimento e CNPJ na frente de vendas.
+    /// Alteração continua só com administrador.
+    /// </summary>
     [HttpGet]
+    [HorusAuthorizeRoles("administrador", "gerente", "atendente", "financeiro")]
     public async Task<IActionResult> Obter()
     {
         var currentUser = GetCurrentUser();
@@ -32,15 +36,32 @@ public class EmpresaController(EmpresaAB empresaAB) : ControllerBase
             return NotFound(new ApiResponse<EmpresaRequest> { Success = false, Message = "Empresa não encontrada." });
         }
 
+        var payload = ToRequest(empresa);
+        // Caixa/atendente só precisa do estabelecimento no cupom — sem SMTP.
+        if (!string.Equals(currentUser.Role, "administrador", StringComparison.OrdinalIgnoreCase))
+        {
+            payload.EmailSmtpEnabled = false;
+            payload.EmailSmtpHost = "";
+            payload.EmailSmtpPort = 0;
+            payload.EmailSmtpEnableSsl = false;
+            payload.EmailSmtpUser = "";
+            payload.EmailSmtpPassword = "";
+            payload.EmailSmtpHasPassword = false;
+            payload.EmailSmtpFromEmail = "";
+            payload.EmailSmtpFromName = "";
+            payload.EmailSmtpReplyTo = "";
+        }
+
         return Ok(new ApiResponse<EmpresaRequest>
         {
             Success = true,
             Message = "Dados da empresa obtidos com sucesso.",
-            Data = ToRequest(empresa)
+            Data = payload
         });
     }
 
     [HttpPut]
+    [HorusAuthorizeRoles("administrador")]
     public async Task<IActionResult> Atualizar([FromBody] EmpresaRequest request)
     {
         var currentUser = GetCurrentUser();

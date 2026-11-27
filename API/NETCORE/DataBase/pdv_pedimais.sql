@@ -328,3 +328,51 @@ ALTER TABLE empresas ADD COLUMN IF NOT EXISTS planexpiresat timestamptz NULL;
 ALTER TABLE empresas ADD COLUMN IF NOT EXISTS maintenancestatus varchar(20) NOT NULL DEFAULT 'operando';
 ALTER TABLE empresas ADD COLUMN IF NOT EXISTS maintenancemessage varchar(500) NOT NULL DEFAULT '';
 ALTER TABLE caixasessoes ADD COLUMN IF NOT EXISTS terminalcode varchar(20) NOT NULL DEFAULT '';
+
+CREATE TABLE IF NOT EXISTS scaleconfigs (
+    companyid varchar(40) PRIMARY KEY,
+    enabled boolean NOT NULL DEFAULT false,
+    adapter varchar(20) NOT NULL DEFAULT 'file',
+    prefix varchar(1) NOT NULL DEFAULT '2',
+    pludigits int NOT NULL DEFAULT 6,
+    payloaddigits int NOT NULL DEFAULT 5,
+    payloadmode varchar(10) NOT NULL DEFAULT 'value',
+    departmentdefault int NOT NULL DEFAULT 1,
+    updatedat timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS scaleplulinks (
+    id varchar(40) PRIMARY KEY,
+    companyid varchar(40) NOT NULL,
+    productid varchar(40) NOT NULL,
+    productcode varchar(40) NOT NULL,
+    plu varchar(6) NOT NULL,
+    description varchar(50) NOT NULL DEFAULT '',
+    saletype int NOT NULL DEFAULT 0,
+    active boolean NOT NULL DEFAULT true,
+    lastsyncat timestamptz NULL,
+    lastsyncstatus varchar(20) NOT NULL DEFAULT '',
+    updatedat timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_scaleplulinks_company_plu
+    ON scaleplulinks (companyid, plu);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_scaleplulinks_company_product
+    ON scaleplulinks (companyid, productid);
+CREATE INDEX IF NOT EXISTS ix_scaleplulinks_company_code
+    ON scaleplulinks (companyid, productcode);
+
+CREATE TABLE IF NOT EXISTS scalesynclogs (
+    id varchar(40) PRIMARY KEY,
+    companyid varchar(40) NOT NULL,
+    operation varchar(40) NOT NULL,
+    productcode varchar(40) NOT NULL DEFAULT '',
+    plu varchar(6) NOT NULL DEFAULT '',
+    result varchar(20) NOT NULL,
+    message varchar(500) NOT NULL DEFAULT '',
+    durationms int NOT NULL DEFAULT 0,
+    createdat timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS ix_scalesynclogs_company_created
+    ON scalesynclogs (companyid, createdat DESC);

@@ -6,6 +6,7 @@
 import { useEffect, useMemo, useState } from "react";
 import {
   PrintSettingsCard,
+  ScaleSettingsCard,
   SecuritySessionsCard,
   ThemeSettingsCard,
   type ActiveSession,
@@ -89,6 +90,7 @@ export default function SettingsPage({
               printPreviewEnabled={printPreviewEnabled}
               onChangePrintPreview={handleChangePrintPreview}
             />
+            <ScaleSettingsCard />
             <SecuritySessionsCard
               sessions={sessions}
               isLoading={isLoading}
